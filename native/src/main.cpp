@@ -97,6 +97,7 @@ struct AppState {
 
   std::atomic<bool> shutting_down{false};
   std::atomic<int> active_workers{0};
+  std::atomic<int> prefetch_workers{0};
 };
 
 AppState* g_app = nullptr;
@@ -727,6 +728,30 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
     }
 
     // Worker-thread asynchronous heavy operations (safe lifecycle tracking, zero UI blocking)
+    if (op == "prefetch-stream") {
+      std::string vid = mintpy::jstr(args, "videoId", "");
+      if (vid.rfind("yt:", 0) == 0) vid = vid.substr(3);
+      static const std::regex vid_re(R"(^[A-Za-z0-9_-]{11}$)");
+      if (!std::regex_match(vid, vid_re) || g_app->prefetch_workers.load() >= 2) {
+        return;
+      }
+      std::error_code cec;
+      if (!g_app->cache_dir.empty() &&
+          std::filesystem::is_regular_file(g_app->cache_dir / mintpy::utf8_to_wide(vid + ".m4a"), cec)) {
+        return;
+      }
+      std::wstring ytdlp = g_app->ytdlp_path;
+      g_app->prefetch_workers.fetch_add(1);
+      spawn_worker([vid, ytdlp]() {
+        struct PrefetchGuard {
+          ~PrefetchGuard() {
+            if (g_app) g_app->prefetch_workers.fetch_sub(1);
+          }
+        } pguard;
+        mintpy::HttpClient::resolve_youtube_stream(vid, ytdlp, false);
+      });
+      return;
+    }
     if (op == "search-tracks") {
       std::string q = args.value("q", "");
       spawn_worker([id, q]() {

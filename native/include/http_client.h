@@ -19,6 +19,7 @@ struct HttpResponse {
 struct ResolvedStream {
   std::string url;
   std::string user_agent;
+  bool from_fast_vr = false;
   bool ok() const { return !url.empty(); }
 };
 
@@ -47,9 +48,11 @@ class HttpClient {
   // Genuine Music-only related tracks for smart recommendations & auto-queue
   static nlohmann::json youtube_related(const std::string& video_id, int max_results = 16);
 
-  // Thread-safe single-flight cached YouTube stream resolver (yt-dlp -> Innertube fallback)
-  static ResolvedStream resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path = L"");
+  // Thread-safe single-flight cached YouTube stream resolver (fast ANDROID_VR -> yt-dlp -g -> Innertube fallbacks)
+  static ResolvedStream resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path = L"", bool force_ytdlp = false);
   static void invalidate_youtube_stream(const std::string& video_id_or_search);
+  static void report_fast_stream_failure();
+  static void report_fast_stream_success();
 
   // Smart resolver for placeholder tracks (yt:ytsearch:...)
   static nlohmann::json resolve_search_track(const std::string& artist, const std::string& title, double duration = 0);

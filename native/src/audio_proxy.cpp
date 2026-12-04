@@ -362,7 +362,7 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
 
     for (int attempt = 0; attempt < 2; ++attempt) {
       if (attempt > 0) HttpClient::invalidate_youtube_stream(vid);
-      ResolvedStream rs = HttpClient::resolve_youtube_stream(vid, ytdlp_exe);
+      ResolvedStream rs = HttpClient::resolve_youtube_stream(vid, ytdlp_exe, attempt > 0);
       if (!rs.ok()) {
         if (attempt == 0) continue;
         send_error(s, 502, "No stream URL resolved");
@@ -403,7 +403,13 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
           rs.user_agent,
           method);
 
-      if (sent_headers || ok) break;
+      if (sent_headers || ok) {
+        if (rs.from_fast_vr) HttpClient::report_fast_stream_success();
+        break;
+      }
+      if (rs.from_fast_vr && (last_status == 403 || last_status == 410 || last_status >= 500 || last_status == 0)) {
+        HttpClient::report_fast_stream_failure();
+      }
       if (last_status != 403 && last_status != 410 && last_status < 500 && last_status != 0) break;
     }
 

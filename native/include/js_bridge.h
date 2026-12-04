@@ -86,6 +86,7 @@ inline const wchar_t* kInjectedBridgeJs = LR"JS(
     removeFromPlaylist: (playlistId, trackId) => invoke('remove-from-playlist', { playlistId, trackId }),
     importPlaylistFromUrl: (url) => invoke('import-playlist-from-url', { url }),
     resolveSearchTrack: (track) => invoke('resolve-search-track', { track }),
+    prefetchStream: (videoId) => window.chrome.webview.postMessage({ op: 'prefetch-stream', args: { videoId } }),
     getSettings: () => invoke('get-settings'),
     saveSettings: (settings) => invoke('save-settings', { settings }),
     setOpacity: (value) => window.chrome.webview.postMessage({ op: 'set-window-opacity', args: { value } }),

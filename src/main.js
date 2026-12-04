@@ -138,6 +138,7 @@ const bridge = window.api || {
   stopLanSync: async () => true,
   onLanSyncImported: () => {},
   getIslandState: async () => ({ isMini: false, edge: 'top', yRatio: 0.35, expanded: true, autoHide: true }),
+  prefetchStream: () => {},
   checkYtDlp: async () => true,
   updateYtDlp: async () => ({ ok: false }),
   checkAppUpdate: async () => ({ ok: false }),
@@ -168,6 +169,22 @@ const bridge = window.api || {
 
 let streamInfoPromise = (bridge.getStreamInfo() || Promise.resolve({ base: 'http://127.0.0.1:3737', token: '' }))
   .catch(() => ({ base: 'http://127.0.0.1:3737', token: '' }));
+
+const _prefetchedStreams = new Map();
+function prefetchYtStream(trackOrId) {
+  if (!bridge.prefetchStream) return;
+  const raw = (trackOrId && typeof trackOrId === 'object') ? trackOrId.id : trackOrId;
+  const str = String(raw || '');
+  if (!/^yt:[A-Za-z0-9_-]{11}$/.test(str)) return;
+  const ytId = str.slice(3);
+  if (cachedTrackIds.has(ytId)) return;
+  const now = Date.now();
+  const prev = _prefetchedStreams.get(ytId) || 0;
+  if (now - prev < 10 * 60 * 1000) return;
+  if (_prefetchedStreams.size > 200) _prefetchedStreams.clear();
+  _prefetchedStreams.set(ytId, now);
+  bridge.prefetchStream(ytId);
+}
 
 let savedVol = 30;
 try {
@@ -795,6 +812,9 @@ async function preResolveUpcomingTracks() {
             persistPlaybackQueue();
           }
         } catch (_) {}
+      }
+      if (i <= currentIndex + 3) {
+        prefetchYtStream(t);
       }
     }
   } finally {
@@ -2782,6 +2802,7 @@ async function doSearch() {
   }
   window._searchTracks = tracks;
   renderTrackList(res, tracks, 'search');
+  tracks.slice(0, 2).forEach(prefetchYtStream);
 }
 
 function playFromSearch(track, index, tracks) { playTrack(track, index, tracks); }
@@ -3233,6 +3254,22 @@ function renderTrackList(container, tracks, source) {
     observer.observe(sentinel);
     container._chunkObserver = observer;
   }
+
+  let hoverTimer = null;
+  let lastHoverId = '';
+  container.onmouseover = (e) => {
+    const row = e.target.closest('.track-row');
+    if (!row) return;
+    const id = row.dataset.id || '';
+    if (!id.startsWith('yt:') || id === lastHoverId) return;
+    lastHoverId = id;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => prefetchYtStream(id), 160);
+  };
+  container.onmouseleave = () => {
+    lastHoverId = '';
+    clearTimeout(hoverTimer);
+  };
 
   container.onclick = async (e) => {
     const row = e.target.closest('.track-row');

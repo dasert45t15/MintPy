@@ -6,6 +6,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -33,6 +34,10 @@ HINTERNET get_shared_session() {
       WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
       DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
       WinHttpSetOption(h, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+#ifdef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
+      DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+      WinHttpSetOption(h, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
+#endif
     }
     return h;
   }();
@@ -150,6 +155,15 @@ std::unordered_map<std::string, CachedStream> g_stream_cache;
 std::mutex g_inflight_mutex;
 std::condition_variable g_inflight_cv;
 std::unordered_map<std::string, int> g_inflight_counts;
+
+std::atomic<int> g_vr_fail_streak{0};
+std::atomic<int64_t> g_vr_cooldown_until_ms{0};
+
+int64_t steady_now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 int parse_duration_str(const std::string& s) {
   if (s.empty()) return 0;
@@ -917,7 +931,7 @@ void HttpClient::invalidate_youtube_stream(const std::string& video_id_or_search
   g_stream_cache.erase(key);
 }
 
-ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path) {
+ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path, bool force_ytdlp) {
   std::string key = video_id_or_search;
   if (key.rfind("yt:", 0) == 0) key = key.substr(3);
 
@@ -974,65 +988,66 @@ ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or
     return s;
   };
 
-  // 1. Primary on Desktop: yt-dlp handles player signature & avoids unauthenticated IOS/ANDROID 403s
+  // 1. Fast native ANDROID_VR Innertube resolver (~180-350 ms) unless cooling down from consecutive failures
+  if (!force_ytdlp && steady_now_ms() >= g_vr_cooldown_until_ms.load()) {
+    try {
+      nlohmann::json payload = {
+          {"context", {{"client", {
+              {"clientName", "ANDROID_VR"},
+              {"clientVersion", "1.60.19"},
+              {"deviceMake", "Oculus"},
+              {"deviceModel", "Quest 3"},
+              {"androidSdkVersion", 32},
+              {"osName", "Android"},
+              {"osVersion", "12L"},
+              {"hl", "en"},
+              {"gl", "US"}
+          }}}},
+          {"videoId", real_id},
+          {"contentCheckOk", true},
+          {"racyCheckOk", true}
+      };
+      std::string vr_ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+      auto r = request("POST", "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload.dump(),
+                       {
+                           {"Content-Type", "application/json"},
+                           {"Accept", "application/json"},
+                           {"User-Agent", vr_ua},
+                           {"X-Youtube-Client-Name", "28"},
+                           {"X-Youtube-Client-Version", "1.60.19"}
+                       }, 4000);
+      if (r.ok()) {
+        auto j = nlohmann::json::parse(r.body);
+        std::string url = pick_best_audio_format(j);
+        if (!url.empty()) return cache_store({url, vr_ua, true});
+      }
+    } catch (...) {}
+  }
+
+  // 2. Fast yt-dlp -g fallback (no 250KB metadata JSON dump)
   if (!ytdlp_path.empty()) {
     std::wstring target = L"https://www.youtube.com/watch?v=" + utf8_to_wide(real_id);
     static const std::vector<std::vector<std::wstring>> ytdlp_attempts = {
-        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio[ext=m4a]/bestaudio", L"--"},
-        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio/best", L"--"},
-        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--extractor-args", L"youtube:player_client=tv,android", L"-j", L"-f", L"bestaudio/best", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates", L"--socket-timeout", L"8", L"-g", L"-f", L"bestaudio[ext=m4a]/bestaudio/best", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates", L"--socket-timeout", L"8", L"--extractor-args", L"youtube:player_client=tv,android", L"-g", L"-f", L"bestaudio/best", L"--"},
     };
     for (const auto& base_args : ytdlp_attempts) {
       auto args = base_args;
       args.push_back(target);
-      std::string out = run_ytdlp(ytdlp_path, args, 20000);
+      std::string out = run_ytdlp(ytdlp_path, args, 15000);
       if (out.empty()) continue;
-      try {
-        auto j = nlohmann::json::parse(out);
-        ResolvedStream rs;
-        rs.url = j.value("url", "");
-        if (j.contains("http_headers") && j["http_headers"].is_object()) {
-          rs.user_agent = j["http_headers"].value("User-Agent", "");
+      std::istringstream iss(out);
+      std::string line;
+      while (std::getline(iss, line)) {
+        line = trim_copy(line);
+        if (line.rfind("https://", 0) == 0 || line.rfind("http://", 0) == 0) {
+          return cache_store({line, "", false});
         }
-        if (rs.ok()) return cache_store(rs);
-      } catch (...) {}
+      }
     }
   }
 
-  // 2. Built-in zero-dependency Innertube resolver (ANDROID_VR -> IOS -> ANDROID -> Piped)
-  try {
-    nlohmann::json payload = {
-        {"context", {{"client", {
-            {"clientName", "ANDROID_VR"},
-            {"clientVersion", "1.60.19"},
-            {"deviceMake", "Oculus"},
-            {"deviceModel", "Quest 3"},
-            {"androidSdkVersion", 32},
-            {"osName", "Android"},
-            {"osVersion", "12L"},
-            {"hl", "en"},
-            {"gl", "US"}
-        }}}},
-        {"videoId", real_id},
-        {"contentCheckOk", true},
-        {"racyCheckOk", true}
-    };
-    std::string vr_ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-    auto r = request("POST", "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload.dump(),
-                     {
-                         {"Content-Type", "application/json"},
-                         {"Accept", "application/json"},
-                         {"User-Agent", vr_ua},
-                         {"X-Youtube-Client-Name", "28"},
-                         {"X-Youtube-Client-Version", "1.60.19"}
-                     }, 7000);
-    if (r.ok()) {
-      auto j = nlohmann::json::parse(r.body);
-      std::string url = pick_best_audio_format(j);
-      if (!url.empty()) return cache_store({url, vr_ua});
-    }
-  } catch (...) {}
-
+  // 3. Built-in Innertube client fallbacks if yt-dlp is absent or fails
   try {
     nlohmann::json payload = {
         {"context", {{"client", {
@@ -1093,6 +1108,18 @@ ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or
   } catch (...) {}
 
   return {};
+}
+
+void HttpClient::report_fast_stream_failure() {
+  int streak = g_vr_fail_streak.fetch_add(1) + 1;
+  if (streak >= 2) {
+    g_vr_cooldown_until_ms.store(steady_now_ms() + 10LL * 60LL * 1000LL);
+  }
+}
+
+void HttpClient::report_fast_stream_success() {
+  g_vr_fail_streak.store(0);
+  g_vr_cooldown_until_ms.store(0);
 }
 
 nlohmann::json HttpClient::resolve_search_track(const std::string& artist, const std::string& title, double duration) {
