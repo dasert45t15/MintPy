@@ -159,3 +159,23 @@ test('living wallpaper v3 shaders preserve stationary texture sampling (zero UV 
     assert.ok(!/texture2D\s*\(\s*tex\s*,\s*clamp\s*\(/.test(code), `${rel} must not distort base artwork UVs with sin/cos waves`);
   }
 });
+
+test('all desktop previewSettings keys are whitelisted in native DataStore::default_settings', () => {
+  const mainJs = readText('src/main.js');
+  const dataStoreCpp = readText('native/src/data_store.cpp');
+  const m = mainJs.match(/const\s+previewSettings\s*=\s*\{([\s\S]*?)\};/);
+  assert.ok(m, 'previewSettings object must exist in src/main.js');
+  const block = m[1];
+  const keys = [];
+  for (const line of block.split(/\r?\n/)) {
+    const km = line.match(/^\s*([A-Za-z0-9_]+)\s*:/);
+    if (km) keys.push(km[1]);
+  }
+  assert.ok(keys.length >= 25, 'Expected at least 25 keys in previewSettings');
+  for (const key of keys) {
+    assert.ok(
+      dataStoreCpp.includes(`{"${key}"`),
+      `Setting "${key}" from previewSettings is missing in native/src/data_store.cpp default_settings()`
+    );
+  }
+});

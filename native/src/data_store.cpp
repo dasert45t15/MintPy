@@ -19,6 +19,18 @@ bool is_valid_appearance(const std::string& a) {
   return a == "system" || a == "light" || a == "dark";
 }
 
+bool is_valid_hex_color(const std::string& c) {
+  if (c.empty()) return true;
+  if (c.size() != 7 || c[0] != '#') return false;
+  for (size_t i = 1; i < 7; ++i) {
+    unsigned char ch = static_cast<unsigned char>(c[i]);
+    if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 nlohmann::json default_data() {
   return {
       {"schemaVersion", SCHEMA_VERSION},
@@ -36,6 +48,8 @@ nlohmann::json default_data() {
 nlohmann::json DataStore::default_settings() {
   return {
       {"opacity", 1.0},
+      {"uiOpacity", 1.0},
+      {"vinylOpacity", 1.0},
       {"appearance", "system"},
       {"accentColor", "blue-purple"},
       {"customColor", ""},
@@ -54,7 +68,19 @@ nlohmann::json DataStore::default_settings() {
       {"customVideoWallpaper", ""},
       {"customVideoName", ""},
       {"activeWallpaperId", ""},
-      {"savedWallpapers", nlohmann::json::array()}
+      {"savedWallpapers", nlohmann::json::array()},
+      {"miniDockEdge", "top"},
+      {"miniDockYRatio", 0.35},
+      {"miniAutoHide", true},
+      {"miniHideInFullscreen", false},
+      {"miniWallpaperMode", "sync"},
+      {"miniWallpaperId", ""},
+      {"miniWallpaperPath", ""},
+      {"autostartEnabled", false},
+      {"autostartMode", "normal"},
+      {"uiButtonHighlight", "off"},
+      {"uiFontFamily", "default"},
+      {"uiFontColor", ""}
   };
 }
 
@@ -66,12 +92,24 @@ nlohmann::json DataStore::normalize_settings(const nlohmann::json& raw) {
     const auto& k = it.key();
     const auto& v = it.value();
     if (k == "opacity" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.05, 1.0);
+    else if (k == "uiOpacity" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.15, 1.0);
+    else if (k == "vinylOpacity" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.0, 1.0);
+    else if (k == "miniDockYRatio" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.02, 0.92);
     else if (k == "crossfadeSeconds" && v.is_number()) res[k] = std::clamp(v.get<int>(), 0, 12);
     else if (k == "volume" && v.is_number()) res[k] = std::clamp(v.get<int>(), 0, 100);
-    else if ((k == "volumeNormalize" || k == "discordRpcEnabled" || k == "smartQueueEnabled" || k == "liveWallpaperEnabled") && v.is_boolean()) res[k] = v;
+    else if ((k == "volumeNormalize" || k == "discordRpcEnabled" || k == "smartQueueEnabled" ||
+              k == "liveWallpaperEnabled" || k == "miniAutoHide" || k == "miniHideInFullscreen" ||
+              k == "autostartEnabled") && v.is_boolean()) res[k] = v;
     else if (k == "appearance" && v.is_string() && is_valid_appearance(v.get<std::string>())) res[k] = v;
     else if (k == "style" && v.is_string() && is_valid_style(v.get<std::string>())) res[k] = v;
     else if (k == "language" && v.is_string() && (v == "ru" || v == "en")) res[k] = v;
+    else if (k == "uiButtonHighlight" && v.is_string() && (v == "off" || v == "soft" || v == "strong")) res[k] = v;
+    else if (k == "uiFontFamily" && v.is_string() &&
+             (v == "default" || v == "inter" || v == "montserrat" || v == "rubik" || v == "mono" || v == "serif" || v == "system")) res[k] = v;
+    else if (k == "uiFontColor" && v.is_string() && is_valid_hex_color(v.get<std::string>())) res[k] = v;
+    else if (k == "miniDockEdge" && v.is_string() && (v == "top" || v == "left" || v == "right")) res[k] = v;
+    else if (k == "miniWallpaperMode" && v.is_string() && (v == "sync" || v == "custom" || v == "theme")) res[k] = v;
+    else if (k == "autostartMode" && v.is_string() && (v == "normal" || v == "mini" || v == "tray")) res[k] = v;
     else if (k == "eqBands" && v.is_object()) {
       res[k] = {
           {"low", std::clamp(v.value("low", 0), -12, 12)},
@@ -100,7 +138,8 @@ nlohmann::json DataStore::normalize_settings(const nlohmann::json& raw) {
       }
       res[k] = std::move(arr);
     } else if ((k == "accentColor" || k == "customColor" || k == "eqPreset" ||
-                k == "customVideoWallpaper" || k == "customVideoName" || k == "activeWallpaperId") && v.is_string()) {
+                k == "customVideoWallpaper" || k == "customVideoName" || k == "activeWallpaperId" ||
+                k == "miniWallpaperId" || k == "miniWallpaperPath") && v.is_string()) {
       res[k] = v;
     } else if (k == "keybinds" && v.is_object()) {
       res[k] = v;
