@@ -189,8 +189,8 @@
 
 .seek-bar:hover .seek-fill::after,
 .seek-bar:active .seek-fill::after {
-  transform: scale(1.22);
-  box-shadow: 0 0 0 4px var(--red-soft), 0 2px 8px rgba(0, 0, 0, 0.4);
+  transform: translateY(-50%) scale(1.18);
+  box-shadow: 0 0 0 4px var(--red-soft), 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .vol-fill {
@@ -475,19 +475,8 @@
 }
 
 .nav-btn.active {
-  box-shadow: inset 3px 0 0 var(--red), 0 4px 14px var(--red-soft);
-}
-
-/* Live Radial WebAudio Spectrum Halo behind Home Vinyl */
-.mp-vinyl-halo-canvas {
-  position: absolute;
-  width: 420px;
-  height: 420px;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  z-index: 0;
+  border-color: color-mix(in srgb, var(--red) 34%, var(--ios-convex-border));
+  box-shadow: inset 3.5px 0 0 var(--red), 0 4px 16px var(--red-soft);
 }
 
 /* Karaoke Lyric Smooth Active Glow */

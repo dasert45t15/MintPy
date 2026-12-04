@@ -341,37 +341,6 @@
   }
 }
 
-/* Concentric Soundwave Ring on Playing Turntable Stage */
-.home-art-stage::after {
-  content: "";
-  position: absolute;
-  width: 196px;
-  height: 196px;
-  right: -6px;
-  top: 50%;
-  margin-top: -98px;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.home-art-stage.playing::after {
-  animation: m-soundwave-ring 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
-@keyframes m-soundwave-ring {
-  0% {
-    transform: scale(0.84);
-    opacity: 0.48;
-  }
-  100% {
-    transform: scale(1.26);
-    opacity: 0;
-  }
-}
-
 /* Smooth Active Karaoke Lyric Glow on Mobile */
 .lyric-line {
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.22s ease, opacity 0.22s ease;

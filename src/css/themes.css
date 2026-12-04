@@ -11,7 +11,7 @@
   --panel-bg: rgba(249, 243, 231, .9); --panel-tint: rgba(138, 90, 68, .03);
   --hover: rgba(138, 90, 68, .07); --input-bg: rgba(255, 252, 244, .8); --input-border: rgba(138, 90, 68, .25);
   --group-bg: rgba(255, 250, 238, .55); --track-line: rgba(138, 90, 68, .11); --scrollbar: rgba(138, 90, 68, .3);
-  --seek-track: #d9c6a8; --seek-tick: #a98f6c; --btn-hover-bg: #c9664a; --icon-muted: #7d6a56; --fav-muted: #a08a72;
+  --seek-track: #d9c6a8; --btn-hover-bg: #c9664a; --icon-muted: #7d6a56; --fav-muted: #a08a72;
 }
 :root[data-theme="dark"][data-style="lofi"] {
   --paper: #241f1a; --paper-deep: #332b23; --ink: #f3ead9; --muted: #b3a28c;
@@ -32,7 +32,7 @@
   --panel-bg: rgba(24, 15, 33, .92); --panel-tint: rgba(255, 45, 149, .03);
   --hover: rgba(255, 45, 149, .09); --input-bg: rgba(255, 45, 149, .06); --input-border: rgba(255, 45, 149, .25);
   --group-bg: rgba(255, 45, 149, .05); --track-line: rgba(255, 45, 149, .1); --scrollbar: rgba(255, 45, 149, .4);
-  --seek-track: #3d2b52; --seek-tick: #7a4d9e; --btn-text: #ffffff; --btn-hover-bg: #ff4da8;
+  --seek-track: #3d2b52; --btn-text: #ffffff; --btn-hover-bg: #ff4da8;
   --icon-muted: #b394d1; --fav-muted: #9d7fb8;
   color-scheme: dark;
 }
@@ -52,7 +52,7 @@
   --panel-bg: rgba(246, 248, 253, .62); --panel-tint: rgba(108, 99, 255, .025);
   --hover: rgba(108, 99, 255, .08); --input-bg: rgba(255, 255, 255, .55); --input-border: rgba(108, 99, 255, .22);
   --group-bg: rgba(255, 255, 255, .38); --track-line: rgba(108, 99, 255, .1); --scrollbar: rgba(108, 99, 255, .3);
-  --seek-track: #c3cce6; --seek-tick: #8b97c2; --btn-hover-bg: #5750d6; --icon-muted: #5d6580; --fav-muted: #7f88a3;
+  --seek-track: #c3cce6; --btn-hover-bg: #5750d6; --icon-muted: #5d6580; --fav-muted: #7f88a3;
 }
 :root[data-theme="dark"][data-style="aurora"] {
   --paper: #12141f; --paper-deep: #1c2033; --ink: #e8ebf7; --muted: #9aa3c0;
@@ -78,7 +78,7 @@
   --panel-bg: rgba(246, 250, 242, .9); --panel-tint: rgba(62, 92, 68, .028);
   --hover: rgba(62, 92, 68, .08); --input-bg: rgba(252, 254, 248, .8); --input-border: rgba(62, 92, 68, .24);
   --group-bg: rgba(252, 254, 248, .55); --track-line: rgba(62, 92, 68, .11); --scrollbar: rgba(62, 92, 68, .3);
-  --seek-track: #c2d1b6; --seek-tick: #8aa37b; --btn-text: #f4faf0; --btn-hover-bg: #26573f; --icon-muted: #5c6d5e; --fav-muted: #83937f;
+  --seek-track: #c2d1b6; --btn-text: #f4faf0; --btn-hover-bg: #26573f; --icon-muted: #5c6d5e; --fav-muted: #83937f;
 }
 :root[data-theme="dark"][data-style="forest"] {
   --paper: #161e18; --paper-deep: #212c23; --ink: #e8f0e6; --muted: #a3b2a2;
@@ -117,24 +117,14 @@ body::before {
   background-image: none;
 }
 
-.ink-mountain,
-.rising-sun {
-  display: none;
-}
-
 /* Per-style decorations */
 :root[data-style="ocean"] .player-bar { border-top-width: 1px; }
 :root[data-style="synthwave"] .player-bar { border-top: 2px solid var(--red); box-shadow: 0 -4px 22px rgba(255, 45, 149, .25); }
 
-:root[data-style="synthwave"] .rising-sun { display: block; background: radial-gradient(circle, #ff2d95, transparent 70%); box-shadow: none; }
-:root[data-style="lofi"] .rising-sun { background: var(--gold); box-shadow: 0 0 80px rgba(217, 178, 106, .3); }
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  #sakura-canvas, #bg-shader-canvas { display: none; }
+  #sakura-canvas, #bg-shader-canvas, #bg-video-stage { display: none; }
 }
-
-:root[data-style="zen"] .rising-sun { display: none; }
 
 
 /* =========================================================
@@ -183,15 +173,13 @@ body::before {
 
 /* Katana on Titlebar */
 :root[data-style="zen"] .katana-header {
+  display: block;
   height: 38px;
   top: 9px;
   width: min(44vw, 620px);
   opacity: 1;
   background: url("../../assets/themes/zen-katana.png") center/contain no-repeat;
   filter: drop-shadow(0 2px 5px rgba(0,0,0,0.18));
-}
-:root[data-style="zen"] .katana-header svg {
-  display: none;
 }
 
 /* Zen Sand Garden Vinyl */
@@ -200,79 +188,18 @@ body::before {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
   border: none;
 }
-:root[data-style="zen"] .home-vinyl-grooves,
-:root[data-style="zen"] .home-vinyl::before {
-  display: none;
-}
 :root[data-style="zen"] .home-vinyl-label {
   box-shadow: 0 0 0 5px #262422;
 }
-:root[data-style="zen"] .rising-sun {
-  display: none;
-}
 
-/* Zen Settings: Soft Convex Glass Cards */
+/* Zen Settings: Refined Frosted Cards */
 :root[data-style="zen"] .settings-group {
-  position: relative;
+  border-color: var(--ios-convex-border);
   background: var(--ios-convex-glass);
-  border: 1px solid var(--ios-convex-border);
-  border-left: 4px solid var(--red);
-  border-radius: 16px;
-  box-shadow: var(--ios-convex-shadow);
-  margin-bottom: 18px;
-  padding: 18px 20px;
 }
 :root[data-theme="dark"][data-style="zen"] .settings-group {
-  position: relative;
-  background: var(--ios-convex-glass);
-  border: 1px solid var(--ios-convex-border);
-  border-left: 4px solid var(--gold);
-  border-radius: 16px;
-  box-shadow: var(--ios-convex-shadow);
-  margin-bottom: 18px;
-  padding: 18px 20px;
-}
-:root[data-style="zen"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: "Noto Serif JP", serif;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 4px 14px 4px 11px;
-  border-radius: 9px;
-  background: var(--ios-btn-convex);
-  border: 1px solid var(--ios-convex-border);
-  color: var(--ink);
-  box-shadow: var(--ios-convex-shadow);
-  margin-bottom: 14px;
-}
-:root[data-style="zen"] .settings-group h3::before {
-  content: "🎋";
-  font-size: 13px;
-  filter: sepia(0.5);
-}
-:root[data-theme="dark"][data-style="zen"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: "Noto Serif JP", serif;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 4px 14px 4px 11px;
-  border-radius: 9px;
-  background: var(--ios-btn-convex);
-  border: 1px solid var(--ios-convex-border);
-  color: #f7eedf;
-  box-shadow: var(--ios-convex-shadow);
-  margin-bottom: 14px;
-}
-:root[data-theme="dark"][data-style="zen"] .settings-group h3::before {
-  content: "🎋";
-  font-size: 13px;
-  filter: drop-shadow(0 0 4px rgba(212, 175, 55, 0.6));
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
 }
 
 /* Zen Typography & Controls */
@@ -328,6 +255,17 @@ body::before {
   background: #d4af37;
   color: #12100e;
 }
+:root[data-style="zen"] .seek-fill {
+  background: linear-gradient(90deg, var(--green), var(--red));
+  box-shadow: 0 0 10px var(--red-soft);
+}
+:root[data-theme="dark"][data-style="zen"] .seek-fill {
+  background: linear-gradient(90deg, #a88332, #e5c158);
+  box-shadow: 0 0 10px rgba(212, 175, 55, 0.42);
+}
+:root[data-theme="dark"][data-style="zen"] .seek-fill::after {
+  border-color: #d4af37;
+}
 
 /* =========================================================
    2. LO-FI CHILL (Kraft Paper, Coffee Stains & Taped Torn Cards)
@@ -370,72 +308,14 @@ body::before {
   color: #eeddc9;
 }
 
-/* --- LO-FI TORN PAPER CARDS WITH COFFEE WASH & TAPE --- */
+/* Lo-Fi Warm Frosted Settings Cards */
 :root[data-style="lofi"] .settings-group {
-  position: relative;
-  border-style: solid;
-  border-width: 22px 18px;
-  border-image: url("../../assets/themes/lofi-card-light.png") 30 fill stretch;
-  box-shadow: none;
-  margin-bottom: 24px;
-  padding: 6px 14px;
+  background: rgba(247, 236, 218, 0.72);
+  border-color: rgba(120, 82, 52, 0.22);
 }
 :root[data-theme="dark"][data-style="lofi"] .settings-group {
-  position: relative;
-  border-style: solid;
-  border-width: 22px 18px;
-  border-image: url("../../assets/themes/lofi-card-dark.png") 30 fill stretch;
-  box-shadow: none;
-  margin-bottom: 24px;
-  padding: 6px 14px;
-}
-:root[data-style="lofi"] .settings-group::before,
-:root[data-theme="dark"][data-style="lofi"] .settings-group::before {
-  content: "";
-  position: absolute;
-  top: -24px;
-  right: 28px;
-  width: 88px;
-  height: 28px;
-  background: url("../../assets/themes/lofi-tape.png") center/contain no-repeat;
-  transform: rotate(2.5deg);
-  pointer-events: none;
-  z-index: 10;
-  display: block;
-  opacity: 0.95;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.15));
-}
-:root[data-style="lofi"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  font-family: "Noto Sans JP", sans-serif;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #4a2e1d;
-  margin-bottom: 12px;
-}
-:root[data-style="lofi"] .settings-group h3::before {
-  content: "☕";
-  font-size: 13px;
-  margin-right: 6px;
-  filter: sepia(0.6);
-}
-:root[data-theme="dark"][data-style="lofi"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  font-family: "Noto Sans JP", sans-serif;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #eeddc9;
-  margin-bottom: 12px;
-}
-:root[data-theme="dark"][data-style="lofi"] .settings-group h3::before {
-  content: "☕";
-  font-size: 13px;
-  margin-right: 6px;
-  filter: brightness(1.2) drop-shadow(0 0 2px rgba(238, 221, 201, 0.4));
+  background: rgba(34, 24, 18, 0.72);
+  border-color: rgba(224, 152, 108, 0.18);
 }
 
 :root[data-style="lofi"] .setting-row label {
@@ -445,10 +325,9 @@ body::before {
 :root[data-style="lofi"] .setting-row select,
 :root[data-style="lofi"] .keybind-btn,
 :root[data-style="lofi"] .search-btn {
-  background: #e3d0b2;
-  border: 1px solid rgba(115, 75, 48, 0.42);
-  box-shadow: 0 1px 3px rgba(60, 35, 18, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  border-radius: 6px;
+  background: #e9d8bc;
+  border: 1px solid rgba(115, 75, 48, 0.34);
+  border-radius: 10px;
   color: #2e180b;
   font-weight: 600;
 }
@@ -471,10 +350,6 @@ body::before {
   background: url("../../assets/themes/lofi-vinyl.png") center/contain no-repeat;
   box-shadow: 0 20px 50px rgba(50, 30, 18, 0.35);
   border: none;
-}
-:root[data-style="lofi"] .home-vinyl-grooves,
-:root[data-style="lofi"] .home-vinyl::before {
-  display: none;
 }
 :root[data-style="lofi"] .home-vinyl-label {
   box-shadow: 0 0 0 5px #fdfbf7, 0 0 0 8px #4b3020;
@@ -501,41 +376,21 @@ body::before {
   color: #fff;
 }
 
-/* Lo-Fi Vintage Cassette & Brass Seek Bar */
+/* Lo-Fi Warm Caramel Seek Bar */
 :root[data-style="lofi"] .seek-bar::before {
-  background: rgba(186, 155, 126, 0.4);
-  border: 1px solid rgba(138, 90, 68, 0.28);
-  border-radius: 6px;
-  box-shadow: inset 0 1px 3px rgba(60, 35, 18, 0.25);
+  background: rgba(138, 90, 68, 0.22);
 }
 :root[data-theme="dark"][data-style="lofi"] .seek-bar::before {
-  background: rgba(45, 30, 22, 0.7);
-  border: 1px solid rgba(216, 184, 148, 0.22);
-}
-:root[data-style="lofi"] .seek-bar > i {
-  width: 6px;
-  height: 6px;
-  top: 4px;
-  margin-left: -3px;
-  border-radius: 50%;
-  background: #d4a373;
-  box-shadow: 0 1px 3px rgba(60, 30, 10, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(216, 184, 148, 0.16);
 }
 :root[data-style="lofi"] .seek-fill {
-  background: linear-gradient(90deg, #b07d50, #dd9f68);
-  box-shadow: 0 1px 6px rgba(138, 90, 68, 0.35);
+  background: linear-gradient(90deg, #b07d50, #e3a76f);
+  box-shadow: 0 0 10px rgba(176, 125, 80, 0.36);
 }
 :root[data-style="lofi"] .seek-fill::after {
-  width: 12px;
-  height: 12px;
-  top: -4px;
-  right: -6px;
-  border-radius: 50%;
-  transform: none;
   background: #fdfbf7;
-  border: 2px solid #b07d50;
-  box-shadow: 0 2px 6px rgba(60, 30, 10, 0.45);
+  border-color: #b07d50;
+  box-shadow: 0 2px 6px rgba(60, 30, 10, 0.4);
 }
 
 /* =========================================================
@@ -576,90 +431,14 @@ body::before {
   backdrop-filter: blur(16px);
 }
 
-:root[data-style="ocean"] .katana-header {
-  opacity: 1;
-}
-:root[data-style="ocean"] .katana-header .hd-ocean {
-  display: block;
-  color: #00b4d8;
-}
-:root[data-theme="dark"][data-style="ocean"] .katana-header .hd-ocean {
-  display: block;
-  color: #00f0ff;
-  filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.7));
-}
-
-/* Deep Ocean Settings: Floating Submarine Glass Capsules & Glowing Bubbles */
+/* Deep Ocean Settings: Clean Frosted Glass */
 :root[data-style="ocean"] .settings-group {
-  position: relative;
-  background: rgba(235, 250, 255, 0.5);
-  backdrop-filter: blur(14px) saturate(140%);
-  border: 1px solid rgba(0, 180, 216, 0.35);
-  border-radius: 18px;
-  box-shadow: 0 8px 30px rgba(0, 80, 120, 0.12), inset 0 1px 0 #ffffff;
-  margin-bottom: 22px;
-  padding: 18px 22px;
+  background: rgba(235, 250, 255, 0.54);
+  border-color: rgba(0, 180, 216, 0.26);
 }
 :root[data-theme="dark"][data-style="ocean"] .settings-group {
-  position: relative;
-  background: rgba(0, 24, 42, 0.38);
-  backdrop-filter: blur(16px) saturate(150%);
-  border: 1px solid rgba(0, 240, 255, 0.28);
-  border-radius: 18px;
-  box-shadow: 0 10px 35px rgba(0, 10, 20, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 25px rgba(0, 240, 255, 0.06);
-  margin-bottom: 22px;
-  padding: 18px 22px;
-}
-
-/* Glowing Aquatic Bubble Badges */
-:root[data-style="ocean"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px;
-  border-radius: 20px;
-  background: radial-gradient(circle at 35% 25%, rgba(255, 255, 255, 0.95) 0%, rgba(180, 235, 255, 0.65) 65%, rgba(120, 210, 240, 0.35) 100%);
-  border: 1.5px solid rgba(0, 180, 216, 0.5);
-  box-shadow: 0 2px 10px rgba(0, 150, 200, 0.18), inset 0 2px 4px #ffffff, inset 0 -2px 4px rgba(0, 180, 216, 0.2);
-  color: #00566e;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  margin-bottom: 14px;
-}
-:root[data-style="ocean"] .settings-group h3::before {
-  content: "";
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #ffffff 0%, #00b4d8 65%, rgba(0, 180, 216, 0.2) 100%);
-  box-shadow: 0 0 6px rgba(0, 180, 216, 0.6);
-}
-:root[data-theme="dark"][data-style="ocean"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px;
-  border-radius: 20px;
-  background: radial-gradient(circle at 35% 25%, rgba(0, 240, 255, 0.3) 0%, rgba(0, 50, 85, 0.55) 75%, rgba(0, 20, 40, 0.75) 100%);
-  border: 1.5px solid rgba(0, 240, 255, 0.6);
-  box-shadow: 0 0 16px rgba(0, 240, 255, 0.3), inset 0 2px 6px rgba(255, 255, 255, 0.45), inset 0 -2px 6px rgba(0, 240, 255, 0.25);
-  color: #00f0ff;
-  text-shadow: 0 0 8px rgba(0, 240, 255, 0.6);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  margin-bottom: 14px;
-}
-:root[data-theme="dark"][data-style="ocean"] .settings-group h3::before {
-  content: "";
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #ffffff 0%, #00f0ff 65%, rgba(0, 240, 255, 0.2) 100%);
-  box-shadow: 0 0 8px #00f0ff;
+  background: rgba(4, 24, 40, 0.56);
+  border-color: rgba(0, 240, 255, 0.18);
 }
 
 /* Ocean Sonar Radar Vinyl */
@@ -667,10 +446,6 @@ body::before {
   background: url("../../assets/themes/ocean-vinyl.png") center/contain no-repeat;
   box-shadow: 0 0 45px rgba(0, 240, 255, 0.35), 0 25px 60px rgba(0, 0, 0, 0.7);
   border: none;
-}
-:root[data-style="ocean"] .home-vinyl-grooves,
-:root[data-style="ocean"] .home-vinyl::before {
-  display: none;
 }
 :root[data-style="ocean"] .home-vinyl-label {
   box-shadow: 0 0 0 4px #00f0ff, 0 0 16px rgba(0, 240, 255, 0.6);
@@ -696,44 +471,28 @@ body::before {
   color: #00121e;
   box-shadow: 0 0 20px rgba(0, 240, 255, 0.65);
 }
-/* Ocean Sonar Depth & Radar Seek Bar */
+/* Ocean Bioluminescent Seek Bar */
 :root[data-style="ocean"] .seek-bar::before {
-  background: rgba(0, 30, 50, 0.7);
-  border: 1px solid rgba(0, 180, 216, 0.35);
-  border-radius: 6px;
-  box-shadow: inset 0 0 6px rgba(0, 180, 216, 0.2);
+  background: rgba(0, 119, 182, 0.2);
 }
 :root[data-theme="dark"][data-style="ocean"] .seek-bar::before {
-  background: rgba(0, 15, 30, 0.85);
-  border: 1px solid rgba(0, 240, 255, 0.5);
-  box-shadow: inset 0 0 8px rgba(0, 240, 255, 0.25);
-}
-:root[data-style="ocean"] .seek-bar > i {
-  width: 6px;
-  height: 6px;
-  top: 4px;
-  margin-left: -3px;
-  border-radius: 50%;
-  background: #00f0ff;
-  box-shadow: 0 0 8px #00f0ff, 0 0 2px #ffffff;
+  background: rgba(0, 240, 255, 0.16);
 }
 :root[data-style="ocean"] .seek-fill {
-  background: linear-gradient(90deg, #0096c7, #00b4d8);
+  background: linear-gradient(90deg, #0077b6, #00b4d8);
+  box-shadow: 0 0 10px rgba(0, 180, 216, 0.4);
 }
 :root[data-theme="dark"][data-style="ocean"] .seek-fill {
-  background: linear-gradient(90deg, #00b4d8, #00f0ff);
-  box-shadow: 0 0 10px rgba(0, 240, 255, 0.7);
+  background: linear-gradient(90deg, #0096c7, #00f0ff);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.55);
 }
 :root[data-style="ocean"] .seek-fill::after {
-  width: 12px;
-  height: 12px;
-  top: -4px;
-  right: -6px;
-  border-radius: 50%;
-  transform: none;
-  background: #00f0ff;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 14px #00f0ff, 0 0 4px #ffffff;
+  background: #ffffff;
+  border-color: #00b4d8;
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.55);
+}
+:root[data-theme="dark"][data-style="ocean"] .seek-fill::after {
+  border-color: #00f0ff;
 }
 
 /* =========================================================
@@ -781,50 +540,14 @@ body::before {
   color: #ffeff9;
 }
 
-/* Synthwave Settings: Cyberpunk Arcade HUD with Angled Cut-Corners */
+/* Synthwave Settings: Clean Neon Glass Cards */
 :root[data-style="synthwave"] .settings-group {
-  position: relative;
-  background: rgba(255, 240, 250, 0.65);
-  border: 1px solid rgba(255, 45, 149, 0.4);
-  border-top: 3px solid #ff2d95;
-  border-left: 3px solid #2de2e6;
-  box-shadow: 0 8px 30px rgba(255, 45, 149, 0.12), inset 0 0 15px rgba(45, 226, 230, 0.05);
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-  backdrop-filter: blur(16px) saturate(140%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
+  background: rgba(255, 242, 250, 0.66);
+  border-color: rgba(255, 45, 149, 0.28);
 }
 :root[data-theme="dark"][data-style="synthwave"] .settings-group {
-  position: relative;
-  background: rgba(20, 8, 32, 0.72);
-  border: 1px solid rgba(45, 226, 230, 0.35);
-  border-top: 3px solid #ff2d95;
-  border-left: 3px solid #2de2e6;
-  box-shadow: 0 10px 35px rgba(10, 0, 18, 0.7), 0 0 20px rgba(255, 45, 149, 0.15), inset 0 0 25px rgba(45, 226, 230, 0.06);
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-  backdrop-filter: blur(18px) saturate(150%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
-}
-:root[data-style="synthwave"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 14px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, #ff2d95, #b14aed);
-  color: #ffffff;
-  font-family: 'Segoe UI', monospace, sans-serif;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-shadow: 0 1px 3px rgba(0,0,0,0.4);
-  box-shadow: 0 0 14px rgba(255, 45, 149, 0.4);
-  margin-bottom: 14px;
-}
-:root[data-style="synthwave"] .settings-group h3::before {
-  content: "⚡";
-  font-size: 12px;
+  background: rgba(22, 10, 36, 0.66);
+  border-color: rgba(45, 226, 230, 0.22);
 }
 
 :root[data-style="synthwave"] .player-bar {
@@ -854,49 +577,25 @@ body::before {
   box-shadow: 0 0 45px rgba(255, 45, 149, 0.4), 0 25px 60px rgba(0, 0, 0, 0.7);
   border: none;
 }
-:root[data-style="synthwave"] .home-vinyl-grooves,
-:root[data-style="synthwave"] .home-vinyl::before {
-  display: none;
-}
 :root[data-style="synthwave"] .home-vinyl-label {
   box-shadow: 0 0 0 4px #ff2d95, 0 0 16px rgba(45, 226, 230, 0.7);
 }
 
-/* Synthwave Outrun Laser Grid Seek Bar */
+/* Synthwave Neon Gradient Seek Bar */
 :root[data-style="synthwave"] .seek-bar::before {
-  background: rgba(18, 5, 30, 0.85);
-  border: 1px solid rgba(255, 45, 149, 0.45);
-  border-radius: 4px;
-  box-shadow: inset 0 0 8px rgba(255, 45, 149, 0.3);
+  background: rgba(255, 45, 149, 0.22);
 }
 :root[data-theme="dark"][data-style="synthwave"] .seek-bar::before {
-  background: rgba(10, 2, 18, 0.95);
-  border: 1px solid rgba(255, 45, 149, 0.6);
-  box-shadow: inset 0 0 10px rgba(255, 45, 149, 0.45);
-}
-:root[data-style="synthwave"] .seek-bar > i {
-  width: 3px;
-  height: 10px;
-  top: 2px;
-  margin-left: -1.5px;
-  border-radius: 1px;
-  background: #2de2e6;
-  box-shadow: 0 0 8px #2de2e6, 0 0 2px #ffffff;
+  background: rgba(255, 45, 149, 0.2);
 }
 :root[data-style="synthwave"] .seek-fill {
   background: linear-gradient(90deg, #ff2d95, #b14aed, #2de2e6);
-  box-shadow: 0 0 14px rgba(45, 226, 230, 0.85), 0 0 5px #ff2d95;
+  box-shadow: 0 0 12px rgba(45, 226, 230, 0.55);
 }
 :root[data-style="synthwave"] .seek-fill::after {
-  width: 11px;
-  height: 11px;
-  top: -3.5px;
-  right: -5.5px;
-  border-radius: 2px;
-  transform: rotate(45deg);
-  background: #2de2e6;
-  border: 1.5px solid #ffffff;
-  box-shadow: 0 0 12px #2de2e6, 0 0 4px #ffffff;
+  background: #ffffff;
+  border-color: #2de2e6;
+  box-shadow: 0 0 12px rgba(45, 226, 230, 0.7);
 }
 
 /* =========================================================
@@ -944,66 +643,14 @@ body::before {
   color: #e4f5e7;
 }
 
-/* Forest Settings: Carved Ancient Timber Cards with Mossy Borders */
+/* Forest Settings: Clean Mossy Glass Cards */
 :root[data-style="forest"] .settings-group {
-  position: relative;
-  background: rgba(242, 250, 240, 0.65);
-  border: 1px solid rgba(143, 187, 109, 0.38);
-  border-left: 4px solid #4a8258;
-  border-radius: 14px;
-  box-shadow: 0 6px 24px rgba(20, 40, 20, 0.12);
-  backdrop-filter: blur(16px) saturate(130%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
+  background: rgba(242, 250, 240, 0.66);
+  border-color: rgba(143, 187, 109, 0.3);
 }
 :root[data-theme="dark"][data-style="forest"] .settings-group {
-  position: relative;
-  background: rgba(14, 26, 16, 0.75);
-  border: 1px solid rgba(143, 187, 109, 0.32);
-  border-left: 4px solid #70e000;
-  border-radius: 14px;
-  box-shadow: 0 8px 32px rgba(6, 14, 8, 0.65), inset 0 0 20px rgba(112, 224, 0, 0.05);
-  backdrop-filter: blur(18px) saturate(140%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
-}
-:root[data-style="forest"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 15px;
-  border-radius: 20px;
-  background: linear-gradient(135deg, #4a8258, #2d5638);
-  color: #f0fdf4;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  box-shadow: 0 2px 10px rgba(45, 86, 56, 0.35);
-  margin-bottom: 14px;
-}
-:root[data-style="forest"] .settings-group h3::before {
-  content: "🌲";
-  font-size: 13px;
-}
-:root[data-theme="dark"][data-style="forest"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 15px;
-  border-radius: 20px;
-  background: linear-gradient(135deg, #1b3820, #0d2012);
-  border: 1px solid rgba(143, 187, 109, 0.5);
-  color: #70e000;
-  text-shadow: 0 0 8px rgba(112, 224, 0, 0.6);
-  box-shadow: 0 0 16px rgba(112, 224, 0, 0.25);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  margin-bottom: 14px;
-}
-:root[data-theme="dark"][data-style="forest"] .settings-group h3::before {
-  content: "🌲";
-  font-size: 13px;
+  background: rgba(14, 26, 16, 0.68);
+  border-color: rgba(143, 187, 109, 0.22);
 }
 
 :root[data-style="forest"] .player-bar {
@@ -1034,53 +681,33 @@ body::before {
   box-shadow: 0 0 35px rgba(112, 224, 0, 0.3), 0 25px 60px rgba(0, 0, 0, 0.7);
   border: none;
 }
-:root[data-style="forest"] .home-vinyl-grooves,
-:root[data-style="forest"] .home-vinyl::before {
-  display: none;
-}
 :root[data-style="forest"] .home-vinyl-label {
   box-shadow: 0 0 0 4px #52b788, 0 0 16px rgba(112, 224, 0, 0.6);
 }
 
-/* Forest Organic Pine Bark & Firefly Seek Bar */
+/* Forest Emerald & Firefly Seek Bar */
 :root[data-style="forest"] .seek-bar::before {
-  background: rgba(22, 34, 24, 0.8);
-  border: 1px solid rgba(112, 224, 0, 0.3);
-  border-radius: 6px;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  background: rgba(45, 106, 79, 0.22);
 }
 :root[data-theme="dark"][data-style="forest"] .seek-bar::before {
-  background: rgba(12, 20, 14, 0.95);
-  border: 1px solid rgba(112, 224, 0, 0.45);
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6);
-}
-:root[data-style="forest"] .seek-bar > i {
-  width: 6px;
-  height: 6px;
-  top: 4px;
-  margin-left: -3px;
-  border-radius: 50%;
-  background: #d4ff32;
-  box-shadow: 0 0 10px rgba(212, 255, 50, 0.95), 0 0 3px #ffffff;
+  background: rgba(143, 187, 109, 0.18);
 }
 :root[data-style="forest"] .seek-fill {
-  background: linear-gradient(90deg, #2d6a4f, #52b788, #9ef01a);
-  box-shadow: 0 0 10px rgba(158, 240, 26, 0.6);
+  background: linear-gradient(90deg, #2d6a4f, #52b788);
+  box-shadow: 0 0 10px rgba(82, 183, 136, 0.45);
 }
 :root[data-theme="dark"][data-style="forest"] .seek-fill {
   background: linear-gradient(90deg, #3e734c, #9ef01a);
-  box-shadow: 0 0 12px rgba(158, 240, 26, 0.75);
+  box-shadow: 0 0 12px rgba(158, 240, 26, 0.5);
 }
 :root[data-style="forest"] .seek-fill::after {
-  width: 11px;
-  height: 11px;
-  top: -3.5px;
-  right: -5.5px;
-  border-radius: 50%;
-  transform: none;
-  background: #9ef01a;
-  border: 2px solid #f4faf0;
-  box-shadow: 0 0 12px #70e000, 0 2px 4px rgba(0, 0, 0, 0.4);
+  background: #ffffff;
+  border-color: #52b788;
+  box-shadow: 0 0 10px rgba(82, 183, 136, 0.5);
+}
+:root[data-theme="dark"][data-style="forest"] .seek-fill::after {
+  border-color: #9ef01a;
+  box-shadow: 0 0 10px rgba(158, 240, 26, 0.6);
 }
 
 /* =========================================================
@@ -1128,64 +755,14 @@ body::before {
   color: #e8f4fc;
 }
 
-/* Glass Aurora Settings: Frosted Ice Prism Capsules */
+/* Glass Aurora Settings: Clean Ice Prism Cards */
 :root[data-style="aurora"] .settings-group {
-  position: relative;
-  background: rgba(245, 252, 255, 0.6);
-  border: 1.5px solid rgba(126, 232, 250, 0.45);
-  border-radius: 16px;
-  box-shadow: 0 8px 32px rgba(0, 160, 200, 0.12), inset 0 1px 0 #ffffff;
-  backdrop-filter: blur(20px) saturate(140%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
+  background: rgba(245, 252, 255, 0.62);
+  border-color: rgba(126, 232, 250, 0.32);
 }
 :root[data-theme="dark"][data-style="aurora"] .settings-group {
-  position: relative;
   background: rgba(10, 24, 40, 0.58);
-  border: 1.5px solid rgba(126, 232, 250, 0.35);
-  border-radius: 16px;
-  box-shadow: 0 10px 40px rgba(0, 8, 20, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 25px rgba(0, 201, 200, 0.08);
-  backdrop-filter: blur(22px) saturate(150%);
-  margin-bottom: 22px;
-  padding: 18px 22px;
-}
-:root[data-style="aurora"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px;
-  border-radius: 20px;
-  background: linear-gradient(135deg, rgba(0, 201, 200, 0.8), rgba(108, 99, 255, 0.7));
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  box-shadow: 0 2px 12px rgba(0, 201, 200, 0.3);
-  margin-bottom: 14px;
-}
-:root[data-style="aurora"] .settings-group h3::before {
-  content: "❄️";
-  font-size: 13px;
-}
-:root[data-theme="dark"][data-style="aurora"] .settings-group h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px;
-  border-radius: 20px;
-  background: linear-gradient(135deg, rgba(0, 201, 200, 0.35), rgba(108, 99, 255, 0.45));
-  border: 1px solid rgba(126, 232, 250, 0.6);
-  color: #7ee8fa;
-  text-shadow: 0 0 10px rgba(126, 232, 250, 0.7);
-  box-shadow: 0 0 18px rgba(0, 201, 200, 0.35);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  margin-bottom: 14px;
-}
-:root[data-theme="dark"][data-style="aurora"] .settings-group h3::before {
-  content: "❄️";
-  font-size: 13px;
+  border-color: rgba(126, 232, 250, 0.22);
 }
 
 :root[data-style="aurora"] .player-bar {
@@ -1211,49 +788,23 @@ body::before {
   box-shadow: 0 0 45px rgba(0, 201, 200, 0.4), 0 25px 60px rgba(0, 0, 0, 0.7);
   border: none;
 }
-:root[data-style="aurora"] .home-vinyl-grooves,
-:root[data-style="aurora"] .home-vinyl::before {
-  display: none;
-}
 :root[data-style="aurora"] .home-vinyl-label {
   box-shadow: 0 0 0 4px #00c9c8, 0 0 16px rgba(126, 232, 250, 0.75);
 }
 
 /* Glass Arctic Polar Aurora Seek Bar */
 :root[data-style="aurora"] .seek-bar::before {
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(126, 232, 250, 0.35);
-  border-radius: 6px;
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(6px);
+  background: rgba(108, 99, 255, 0.18);
 }
 :root[data-theme="dark"][data-style="aurora"] .seek-bar::before {
-  background: rgba(18, 24, 42, 0.7);
-  border: 1px solid rgba(126, 232, 250, 0.45);
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5);
-}
-:root[data-style="aurora"] .seek-bar > i {
-  width: 6px;
-  height: 6px;
-  top: 4px;
-  margin-left: -3px;
-  border-radius: 1px;
-  transform: rotate(45deg);
-  background: #ffffff;
-  box-shadow: 0 0 8px #7ee8fa, 0 0 2px #ffffff;
+  background: rgba(126, 232, 250, 0.18);
 }
 :root[data-style="aurora"] .seek-fill {
   background: linear-gradient(90deg, #6c63ff, #00c9c8, #7ee8fa);
-  box-shadow: 0 0 12px rgba(126, 232, 250, 0.85);
+  box-shadow: 0 0 12px rgba(126, 232, 250, 0.55);
 }
 :root[data-style="aurora"] .seek-fill::after {
-  width: 12px;
-  height: 12px;
-  top: -4px;
-  right: -6px;
-  border-radius: 50%;
-  transform: none;
   background: #ffffff;
-  border: 2px solid #7ee8fa;
-  box-shadow: 0 0 15px rgba(126, 232, 250, 0.95), 0 0 4px #ffffff;
+  border-color: #7ee8fa;
+  box-shadow: 0 0 12px rgba(126, 232, 250, 0.7);
 }

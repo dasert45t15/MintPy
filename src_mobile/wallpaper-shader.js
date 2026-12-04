@@ -1,21 +1,15 @@
-// ==================================================
-// LIVING WALLPAPER ENGINE (MOBILE WebGL GLSL SHADER v2)
-// Vivid GPU animation for all 9 mobile themes (~30 FPS)
-// ==================================================
-(function() {
+// ============================================================================
+// LIVING WALLPAPER ENGINE v3 (Mobile Hardware <video> Dual-Deck + Zero-Shake GLSL)
+// - Supports custom looping .mp4/.webm wallpapers (IndexedDB Blob) & theme videos
+// - Zero UV-jelly shaking on 9:16 mobile artworks: crisp stationary backgrounds +
+//   procedural atmospheric weather & light layers (~30 FPS, auto-paused offscreen)
+// ============================================================================
+(function () {
+  'use strict';
+
   const canvas = document.getElementById('bg-shader-canvas');
   if (!canvas) return;
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-  const gl = canvas.getContext('webgl', {
-    alpha: false,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    preserveDrawingBuffer: false,
-    powerPreference: 'low-power'
-  });
-  if (!gl) return;
+  const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   const STYLE_MODES = {
     zen: 0,
@@ -34,15 +28,312 @@
     const style = STYLE_MODES[root.dataset.style] !== undefined ? root.dataset.style : 'zen';
     const mode = STYLE_MODES[style];
     const isLight = root.dataset.theme === 'light' ? 1 : 0;
-    const url = mode <= 5 ? `../assets/themes/mobile/${style}-${isLight ? 'light' : 'dark'}-mobile.jpg` : null;
+    const suffix = isLight ? 'light' : 'dark';
     return {
       key: `${style}:${isLight}`,
       style,
       mode,
       isLight,
-      url
+      url: mode <= 5 ? `../assets/themes/mobile/${style}-${suffix}-mobile.jpg` : null,
+      videoUrl: mode <= 5 ? `../assets/themes/mobile/${style}-${suffix}-mobile.mp4` : null
     };
   }
+
+  // --------------------------------------------------------------------------
+  // 1. HARDWARE DUAL-DECK <video> WALLPAPER PLAYER (MOBILE)
+  // --------------------------------------------------------------------------
+  const missingThemeVideos = new Set();
+  let customMediaUrl = '';
+  let customMediaKind = 'video';
+  let liveWallpaperEnabled = true;
+  let videoStage = null;
+  let videoDecks = [];
+  let imageDeck = null;
+  let activeDeckIdx = 0;
+  let activeVideoSrc = '';
+  let videoPlaying = false;
+  let videoReqToken = 0;
+  let dynBgActive = false;
+
+  function ensureVideoStage() {
+    if (videoStage) return videoStage;
+    videoStage = document.getElementById('bg-video-stage');
+    if (!videoStage) {
+      videoStage = document.createElement('div');
+      videoStage.id = 'bg-video-stage';
+      videoStage.setAttribute('aria-hidden', 'true');
+      canvas.insertAdjacentElement('afterend', videoStage);
+    }
+    videoDecks = [0, 1].map(() => {
+      const v = document.createElement('video');
+      v.className = 'bg-video-deck';
+      v.muted = true;
+      v.defaultMuted = true;
+      v.volume = 0;
+      v.loop = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.disableRemotePlayback = true;
+      v.setAttribute('muted', '');
+      v.setAttribute('loop', '');
+      v.setAttribute('playsinline', '');
+      videoStage.appendChild(v);
+      return v;
+    });
+    imageDeck = document.createElement('img');
+    imageDeck.className = 'bg-video-deck bg-image-deck';
+    imageDeck.alt = '';
+    videoStage.appendChild(imageDeck);
+    return videoStage;
+  }
+
+  function teardownDeck(deck) {
+    if (!deck) return;
+    deck.classList.remove('visible');
+    try {
+      deck.pause();
+      deck.removeAttribute('src');
+      deck.load();
+    } catch {}
+  }
+
+  function hideAllVideos() {
+    videoReqToken++;
+    activeVideoSrc = '';
+    videoPlaying = false;
+    if (videoStage) videoStage.classList.remove('active');
+    if (imageDeck) {
+      imageDeck.classList.remove('visible');
+      imageDeck.removeAttribute('src');
+    }
+    if (document.body) document.body.classList.remove('video-wallpaper-active');
+    videoDecks.forEach(teardownDeck);
+    ensureShaderRunning();
+  }
+
+  function pauseOrResumeVideoByVisibility() {
+    if (!videoPlaying || !videoDecks.length) return;
+    const deck = videoDecks[activeDeckIdx];
+    if (!deck || !activeVideoSrc) return;
+    const shouldPause = document.hidden || dynBgActive;
+    if (shouldPause) {
+      if (!deck.paused) {
+        try { deck.pause(); } catch {}
+      }
+    } else if (deck.paused) {
+      deck.muted = true;
+      deck.play().catch(() => {});
+    }
+  }
+
+  function switchVideoSource(targetUrl, isThemeAsset) {
+    if (!targetUrl || (isThemeAsset && (reducedMotion || !liveWallpaperEnabled))) {
+      hideAllVideos();
+      return;
+    }
+    if (isThemeAsset && missingThemeVideos.has(targetUrl)) {
+      hideAllVideos();
+      return;
+    }
+    ensureVideoStage();
+    if (activeVideoSrc === targetUrl && videoPlaying) {
+      pauseOrResumeVideoByVisibility();
+      return;
+    }
+
+    const token = ++videoReqToken;
+    const nextIdx = 1 - activeDeckIdx;
+    const nextDeck = videoDecks[nextIdx];
+    const prevDeck = videoDecks[activeDeckIdx];
+
+    teardownDeck(nextDeck);
+    nextDeck.muted = true;
+    nextDeck.defaultMuted = true;
+    nextDeck.volume = 0;
+
+    let settled = false;
+    const onReady = () => {
+      if (settled || token !== videoReqToken) return;
+      settled = true;
+      cleanupListeners();
+
+      activeDeckIdx = nextIdx;
+      activeVideoSrc = targetUrl;
+      videoPlaying = true;
+      videoStage.classList.add('active');
+      if (document.body) document.body.classList.add('video-wallpaper-active');
+      nextDeck.classList.add('visible');
+      prevDeck.classList.remove('visible');
+
+      if (!document.hidden && !dynBgActive) {
+        nextDeck.play().catch(() => {});
+      }
+      setTimeout(() => {
+        if (token === videoReqToken && prevDeck !== videoDecks[activeDeckIdx]) {
+          teardownDeck(prevDeck);
+        }
+      }, 520);
+    };
+
+    const onError = () => {
+      if (settled || token !== videoReqToken) return;
+      settled = true;
+      cleanupListeners();
+      if (isThemeAsset) missingThemeVideos.add(targetUrl);
+      teardownDeck(nextDeck);
+      if (!activeVideoSrc || activeVideoSrc === targetUrl) {
+        hideAllVideos();
+      }
+    };
+
+    function cleanupListeners() {
+      nextDeck.removeEventListener('loadeddata', onReady);
+      nextDeck.removeEventListener('canplay', onReady);
+      nextDeck.removeEventListener('error', onError);
+    }
+
+    nextDeck.addEventListener('loadeddata', onReady, { once: true });
+    nextDeck.addEventListener('canplay', onReady, { once: true });
+    nextDeck.addEventListener('error', onError, { once: true });
+    nextDeck.src = targetUrl;
+    nextDeck.load();
+  }
+
+  function switchImageSource(targetUrl) {
+    ensureVideoStage();
+    videoReqToken++;
+    videoDecks.forEach(teardownDeck);
+    activeVideoSrc = targetUrl;
+    videoPlaying = true;
+    imageDeck.onload = () => {
+      videoStage.classList.add('active');
+      imageDeck.classList.add('visible');
+      if (document.body) document.body.classList.add('video-wallpaper-active');
+    };
+    imageDeck.onerror = () => hideAllVideos();
+    imageDeck.src = targetUrl;
+  }
+
+  function syncDesiredVideo(themeState) {
+    if (customMediaUrl && customMediaKind === 'image') {
+      switchImageSource(customMediaUrl);
+      return;
+    }
+    if (imageDeck) {
+      imageDeck.classList.remove('visible');
+      imageDeck.removeAttribute('src');
+    }
+    if (customMediaUrl) {
+      switchVideoSource(customMediaUrl, false);
+      return;
+    }
+    if (reducedMotion || !liveWallpaperEnabled) {
+      hideAllVideos();
+      return;
+    }
+    if (themeState && themeState.videoUrl && !missingThemeVideos.has(themeState.videoUrl)) {
+      switchVideoSource(themeState.videoUrl, true);
+    } else {
+      hideAllVideos();
+    }
+  }
+
+  function generateThumbnail(url, kind = 'video') {
+    return new Promise((resolve) => {
+      const tw = 220;
+      const th = 140;
+      const c = document.createElement('canvas');
+      c.width = tw;
+      c.height = th;
+      const ctx2d = c.getContext('2d');
+      if (!ctx2d || !url) { resolve(''); return; }
+
+      const drawCover = (srcEl, sw, sh) => {
+        try {
+          const sRatio = Math.max(0.01, sw / Math.max(1, sh));
+          const tRatio = tw / th;
+          let sx = 0, sy = 0, cw = sw, ch = sh;
+          if (sRatio > tRatio) { cw = sh * tRatio; sx = (sw - cw) * 0.5; }
+          else { ch = sw / tRatio; sy = (sh - ch) * 0.5; }
+          ctx2d.drawImage(srcEl, sx, sy, cw, ch, 0, 0, tw, th);
+          resolve(c.toDataURL('image/jpeg', 0.75));
+        } catch {
+          resolve('');
+        }
+      };
+
+      if (kind === 'image') {
+        const img = new Image();
+        img.onload = () => drawCover(img, img.naturalWidth || tw, img.naturalHeight || th);
+        img.onerror = () => resolve('');
+        img.src = url;
+        return;
+      }
+
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      let done = false;
+      const finish = (thumb) => {
+        if (done) return;
+        done = true;
+        try { v.pause(); v.removeAttribute('src'); v.load(); } catch {}
+        resolve(thumb || '');
+      };
+      const timer = setTimeout(() => finish(''), 7000);
+      v.onloadedmetadata = () => {
+        const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 2;
+        v.currentTime = Math.min(1.0, dur * 0.22);
+      };
+      v.onseeked = () => {
+        clearTimeout(timer);
+        drawCover(v, v.videoWidth || tw, v.videoHeight || th);
+        done = true;
+        try { v.pause(); v.removeAttribute('src'); v.load(); } catch {}
+      };
+      v.onerror = () => { clearTimeout(timer); finish(''); };
+      v.src = url;
+    });
+  }
+
+  window.mintpyWallpaperVideo = {
+    setCustomUrl(url) {
+      this.setCustomMedia(url, 'video');
+    },
+    setCustomMedia(url, kind = 'video') {
+      const clean = typeof url === 'string' ? url.trim() : '';
+      const normKind = kind === 'image' ? 'image' : 'video';
+      if (clean === customMediaUrl && normKind === customMediaKind) return;
+      customMediaUrl = clean;
+      customMediaKind = normKind;
+      syncDesiredVideo(currState);
+    },
+    generateThumbnail,
+    setEnabled(enabled) {
+      liveWallpaperEnabled = enabled !== false;
+      syncDesiredVideo(currState);
+      ensureShaderRunning();
+    },
+    isVideoActive() {
+      return videoPlaying && !!activeVideoSrc;
+    }
+  };
+
+  if (reducedMotion) return;
+
+  // --------------------------------------------------------------------------
+  // 2. ZERO-SHAKE CRISP ARTWORK + PROCEDURAL WEATHER/LIGHT GLSL SHADER v3
+  // --------------------------------------------------------------------------
+  const gl = canvas.getContext('webgl', {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'low-power'
+  });
+  if (!gl) return;
 
   const VS_SRC = `
     attribute vec2 a_pos;
@@ -74,6 +365,40 @@
     uniform float u_time;
     uniform float u_energy;
 
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    vec2 hash22(vec2 p) {
+      float n = hash21(p);
+      return vec2(n, hash21(p + n + 17.13));
+    }
+
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+
+    float fbm(vec2 p) {
+      float v = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < 3; i++) {
+        v += a * vnoise(p);
+        p = p * 2.02 + vec2(9.1, 4.7);
+        a *= 0.5;
+      }
+      return v;
+    }
+
+    // Crisp stationary cover UV — zero UV shaking!
     vec2 coverUV(vec2 uv, vec2 canvasRes, vec2 texRes) {
       float ca = max(0.001, canvasRes.x / max(1.0, canvasRes.y));
       float ta = max(0.001, texRes.x / max(1.0, texRes.y));
@@ -85,15 +410,42 @@
         float s = ca / ta;
         res.x = (uv.x - 0.5) * s + 0.5;
       }
-      // Subtle 1.6% overscan margin + slow ambient drift so borders never expose
-      res = (res - 0.5) * 0.984 + 0.5;
-      return clamp(res, vec2(0.003), vec2(0.997));
+      return clamp(res, vec2(0.002), vec2(0.998));
+    }
+
+    float rainLayer(vec2 uv, float t, float scale, float speed) {
+      vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
+      vec2 st = uv * aspect * scale;
+      vec2 id = floor(st);
+      st.y += t * speed * (0.75 + 0.5 * hash21(vec2(id.x, 0.0)));
+      id = floor(st);
+      vec2 f = fract(st) - 0.5;
+      vec2 rnd = hash22(id);
+      if (rnd.x < 0.44) return 0.0;
+      float dropX = (rnd.y - 0.5) * 0.52 + sin(uv.y * 20.0 + rnd.y * 6.28) * 0.12 * (0.5 - f.y);
+      vec2 d = f - vec2(dropX, 0.0);
+      d.y *= 0.52;
+      float head = smoothstep(0.11, 0.02, length(d));
+      float trail = smoothstep(0.045, 0.006, abs(f.x - dropX)) * smoothstep(-0.02, 0.48, f.y) * 0.65;
+      return head + trail;
+    }
+
+    float driftingOrbs(vec2 uv, float t, float grid, vec2 vel, float radius, float twinkleSpd) {
+      vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
+      vec2 p = uv * aspect * grid + vel * t;
+      vec2 id = floor(p);
+      vec2 f = fract(p) - 0.5;
+      vec2 rnd = hash22(id);
+      if (rnd.x < 0.48) return 0.0;
+      vec2 offset = (rnd - 0.5) * 0.54 + vec2(sin(t * 1.1 + rnd.x * 10.0), cos(t * 0.9 + rnd.y * 10.0)) * 0.11;
+      float glow = smoothstep(radius, radius * 0.14, length(f - offset));
+      return glow * (0.45 + 0.55 * sin(t * twinkleSpd + rnd.y * 22.0));
     }
 
     vec3 proceduralStyle(float mode, float isLight, vec2 u, float t, float spd) {
       vec2 centerShift = vec2(sin(t * 0.34 * spd), cos(t * 0.28 * spd)) * 0.09;
 
-      // 6: Sakura Night (flowing nebula silk + twinkling night stars)
+      // 6: Sakura Night
       if (mode < 6.5) {
         vec2 p1 = vec2(0.22, 0.20) + centerShift;
         vec2 p2 = vec2(0.82, 0.30) - centerShift * 0.8;
@@ -116,7 +468,7 @@
         }
       }
 
-      // 7: Midnight Gold (cosmic gold-indigo pulse + soft aurora halo)
+      // 7: Midnight Gold
       if (mode < 7.5) {
         vec2 p1 = vec2(0.76, 0.18) + centerShift * 0.8;
         vec2 p2 = vec2(0.20, 0.72) - centerShift * 0.9;
@@ -136,7 +488,7 @@
         }
       }
 
-      // 8: Cyberpunk (neon cyber-fog + travelling scan pulse)
+      // 8: Cyberpunk
       vec2 p1 = vec2(0.18, 0.24) + centerShift;
       vec2 p2 = vec2(0.84, 0.70) - centerShift;
       float d1 = exp(-dot(u - p1, u - p1) * 4.4);
@@ -165,130 +517,118 @@
       }
 
       vec2 u = coverUV(screenUV, u_res, texRes);
+      vec3 col = texture2D(tex, u).rgb;
 
-      // 0: Zen mobile (bamboo wind gusts + bright kintsugi gold sheen / sunlight paper wave)
+      // 0: Zen mobile — stationary bamboo & kintsugi + gold glint + drifting embers/sunlight
       if (mode < 0.5) {
-        float topLeft = smoothstep(0.58, 0.08, u.x) * smoothstep(0.48, 0.06, u.y);
-        float botRight = smoothstep(0.40, 0.88, u.x) * smoothstep(0.50, 0.92, u.y);
-        float swayMask = max(topLeft, botRight);
-        float gust = sin(t * 1.1 * spd + u.y * 5.2) * 0.65 + cos(t * 0.72 + u.x * 7.0) * 0.35;
-        float sway = gust * 0.0082 * swayMask;
-        vec3 col = texture2D(tex, clamp(u + vec2(sway, sway * 0.25), vec2(0.003), vec2(0.997))).rgb;
         if (isLight < 0.5) {
           float goldMask = smoothstep(0.05, 0.16, col.r - col.b) * smoothstep(0.16, 0.40, col.r);
-          float glint = pow(max(0.0, sin(u.x * 5.0 - u.y * 5.5 - t * 0.95 * spd)), 3.0);
-          col += col * goldMask * glint * 0.85;
+          float glint = pow(max(0.0, sin(u.x * 5.0 - u.y * 5.5 - t * 0.92 * spd)), 4.0);
+          col += col * goldMask * glint * 0.95;
+          float embers = driftingOrbs(u, t * spd, 10.0, vec2(-0.14, 0.30), 0.095, 2.2);
+          col += vec3(0.95, 0.74, 0.36) * embers * 0.32;
         } else {
-          float dapple = 0.5 + 0.5 * sin(u.x * 4.0 - u.y * 3.6 + t * 0.65 * spd);
-          col *= (0.96 + 0.06 * dapple);
+          float dapple = fbm(vec2(u.x * 3.5 + t * 0.08 * spd, u.y * 2.8 - t * 0.06));
+          col += vec3(0.05, 0.04, 0.02) * smoothstep(0.4, 0.78, dapple);
         }
         return col;
       }
 
-      // 1: Lo-Fi mobile (vivid glass window raindrops + warm Edison bulbs/table lamp/candle flicker)
+      // 1: Lo-Fi mobile — stationary room + real sliding window raindrops + warm lamp/candle glow
       if (mode < 1.5) {
-        float winMask = smoothstep(0.05, 0.10, u.x) * smoothstep(0.36, 0.30, u.x)
-                      * smoothstep(0.01, 0.05, u.y) * smoothstep(0.84, 0.78, u.y);
-        float colCell = pow(max(0.0, sin(u.x * 115.0 + sin(u.y * 14.0) * 0.6)), 4.5);
-        float dropFlow = pow(max(0.0, sin(u.y * 18.0 - t * 2.5 * spd + u.x * 67.0)), 3.0);
-        float trickle = winMask * colCell * dropFlow;
-        vec2 dropOffset = vec2(trickle * 0.0035, trickle * 0.009);
+        if (isLight < 0.5) {
+          float winMask = smoothstep(0.08, 0.11, u.x) * smoothstep(0.35, 0.31, u.x)
+                        * smoothstep(0.01, 0.05, u.y) * smoothstep(0.84, 0.78, u.y);
+          float rain = (rainLayer(u, t * spd, 16.0, 0.9) + rainLayer(u + 0.31, t * spd, 24.0, 1.2) * 0.6) * winMask;
+          col += vec3(0.24, 0.30, 0.40) * rain * 0.85;
 
-        vec3 col = texture2D(tex, clamp(u + dropOffset, vec2(0.003), vec2(0.997))).rgb;
-        col += vec3(0.09, 0.13, 0.18) * trickle * (isLight < 0.5 ? 1.15 : 0.6);
-
-        float lum = dot(col, vec3(0.299, 0.587, 0.114));
-        float lampMask = smoothstep(0.34, 0.75, lum) * smoothstep(0.06, 0.25, col.r - col.b);
-        float flicker = 0.13 * sin(t * 2.3 * spd + u.x * 8.0) + 0.06 * cos(t * 4.1);
-        col += col * lampMask * flicker;
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          float lampMask = smoothstep(0.34, 0.75, lum) * smoothstep(0.06, 0.25, col.r - col.b);
+          col += col * lampMask * (0.12 * sin(t * 2.3 * spd + u.x * 8.0) + 0.05 * cos(t * 4.1));
+        } else {
+          float sunShaft = exp(-pow((u.x * 0.9 + u.y * 0.4 - 0.55) * 2.6, 2.0));
+          col += vec3(0.06, 0.045, 0.02) * sunShaft * (0.5 + 0.5 * sin(t * 1.1 * spd));
+          float steamZone = exp(-dot(u - vec2(0.58, 0.72), u - vec2(0.58, 0.72)) * 28.0);
+          float steam = fbm(vec2(u.x * 8.0, u.y * 6.0 + t * 0.55 * spd));
+          col += vec3(0.12, 0.10, 0.08) * steamZone * smoothstep(0.45, 0.8, steam);
+        }
         return col;
       }
 
-      // 2: Synthwave mobile (Dark: racing neon grid waves + palm sway | Light: pastel palms sway + vaporwave sun/clouds)
+      // 2: Synthwave mobile — stationary wireframe palms + 3D forward-scrolling neon grid energy
       if (mode < 2.5) {
-        float palmMask = (smoothstep(0.36, 0.10, u.x) + smoothstep(0.64, 0.90, u.x))
-                       * smoothstep(0.62, 0.14, u.y);
-        float palmSway = sin(t * 1.15 * spd + u.y * 6.0) * 0.0075 * clamp(palmMask, 0.0, 1.0);
-        vec3 col = texture2D(tex, clamp(u + vec2(palmSway, 0.0), vec2(0.003), vec2(0.997))).rgb;
-
         if (isLight < 0.5) {
           float mx = max(col.r, max(col.g, col.b));
           float mn = min(col.r, min(col.g, col.b));
           float sat = mx - mn;
-          float gridMask = smoothstep(0.54, 0.64, u.y) * smoothstep(0.08, 0.32, sat) * smoothstep(0.14, 0.44, mx);
-          float depthLog = log(max(0.015, u.y - 0.53));
-          float pulse = pow(0.5 + 0.5 * sin(depthLog * 11.0 - t * 3.0 * spd), 2.5);
-          col += col * gridMask * (0.28 + 1.0 * pulse);
+          float floorMask = smoothstep(0.55, 0.62, u.y);
+          float z = 1.0 / max(0.025, u.y - 0.53);
+          float pulse = pow(0.5 + 0.5 * sin(z * 3.4 - t * 3.2 * spd), 4.0);
+          float gridLines = smoothstep(0.08, 0.32, sat) * smoothstep(0.14, 0.44, mx);
+          col += col * floorMask * gridLines * pulse * 1.15;
 
-          float palmGlow = smoothstep(0.12, 0.42, sat) * smoothstep(0.60, 0.12, u.y);
-          col += col * palmGlow * (0.28 * (0.5 + 0.5 * sin(t * 1.6 * spd + u.y * 4.5)));
-          return col;
+          float palmGlow = smoothstep(0.14, 0.44, sat) * smoothstep(0.60, 0.10, u.y);
+          col += col * palmGlow * (0.22 * (0.5 + 0.5 * sin(t * 1.6 * spd + u.y * 4.0)));
         } else {
-          float gridFloor = smoothstep(0.82, 0.90, u.y);
-          float pulse = pow(0.5 + 0.5 * sin(u.y * 48.0 - t * 3.0 * spd), 2.5);
-          col += vec3(0.07, 0.11, 0.14) * gridFloor * pulse;
-          float sunZone = exp(-dot(u - vec2(0.5, 0.68), u - vec2(0.5, 0.68)) * 18.0);
-          col += vec3(0.07, 0.04, 0.05) * sunZone * (0.5 + 0.5 * sin(t * 1.3 * spd));
-          return col;
+          float gridFloor = smoothstep(0.82, 0.88, u.y);
+          float z = 1.0 / max(0.03, u.y - 0.79);
+          float pulse = pow(0.5 + 0.5 * sin(z * 2.4 - t * 2.8 * spd), 3.5);
+          col += vec3(0.08, 0.16, 0.20) * gridFloor * pulse * 0.8;
         }
+        return col;
       }
 
-      // 3: Ocean mobile (vivid fluid liquid swell + shimmering cyan bioluminescence & rays)
+      // 3: Ocean mobile — stationary underwater + volumetric sun-rays + rising bubbles / lagoon caustics
       if (mode < 3.5) {
-        float rayMask = 0.65 + 0.45 * smoothstep(0.75, 0.0, u.y);
-        vec2 wave = vec2(
-          sin(u.y * 12.0 + t * 1.45 * spd) * 0.6 + cos(u.x * 8.5 - t * 1.05 * spd) * 0.4,
-          cos(u.x * 10.5 - t * 1.25 * spd) * 0.6 + sin(u.y * 8.0 + t * 1.5 * spd) * 0.4
-        ) * 0.0088 * rayMask;
-        vec3 col = texture2D(tex, clamp(u + wave, vec2(0.003), vec2(0.997))).rgb;
-        float lum = dot(col, vec3(0.299, 0.587, 0.114));
-        float thr = isLight < 0.5 ? 0.18 : 0.56;
-        float causticMask = smoothstep(thr, thr + 0.30, lum);
-        float shimmer = 0.5 + 0.5 * sin(u.x * 14.0 - u.y * 10.0 + t * 2.1 * spd);
-        col += col * causticMask * shimmer * (isLight < 0.5 ? 0.46 : 0.24);
-        return col;
-      }
-
-      // 4: Forest mobile (pine wind sway + pulsing fireflies dark / sunlit forest glow light)
-      if (mode < 4.5) {
-        float groundMask = smoothstep(0.74, 0.14, u.y);
-        float gust = sin(t * 1.05 * spd + u.y * 5.2 + u.x * 3.0) * 0.65 + sin(t * 1.75 - u.x * 7.0) * 0.35;
-        float breeze = gust * 0.0085 * groundMask;
-        vec3 col = texture2D(tex, clamp(u + vec2(breeze, breeze * 0.2), vec2(0.003), vec2(0.997))).rgb;
         if (isLight < 0.5) {
-          float warmDot = smoothstep(0.03, 0.18, (col.r + col.g) * 0.5 - col.b) * smoothstep(0.28, 0.68, col.g);
-          float pulse = 0.65 + 0.85 * sin(t * 2.5 * spd + u.x * 38.0 + u.y * 31.0);
-          col += col * warmDot * (pulse - 0.35) * 0.72;
+          vec2 dir = u - vec2(0.5, -0.15);
+          float ang = atan(dir.x, max(0.05, dir.y));
+          float rays = pow(0.5 + 0.5 * sin(ang * 12.0 + t * 0.6 * spd), 3.0) * smoothstep(0.75, 0.0, u.y);
+          col += vec3(0.04, 0.18, 0.26) * rays * 0.65;
+          float bubbles = driftingOrbs(u, t * spd, 12.0, vec2(0.04, 0.40), 0.10, 2.2);
+          col += vec3(0.24, 0.86, 0.98) * bubbles * 0.35;
         } else {
-          float sunShaft = exp(-pow((u.x - 0.58) * 3.2, 2.0)) * smoothstep(0.75, 0.05, u.y);
-          float beam = 0.5 + 0.5 * sin(t * 1.15 * spd - u.y * 3.8);
-          col += vec3(0.075, 0.06, 0.025) * sunShaft * beam;
+          float shoreMask = smoothstep(0.32, 0.78, u.y);
+          float c1 = vnoise(vec2(u.x * 16.0 + t * 0.6 * spd, u.y * 16.0 - t * 0.45 * spd));
+          float c2 = vnoise(vec2(u.x * 16.0 - t * 0.5 * spd, u.y * 16.0 + t * 0.5 * spd));
+          float caustic = pow(1.0 - abs(c1 - c2), 5.0);
+          col += vec3(0.18, 0.22, 0.16) * caustic * shoreMask * 0.55;
         }
         return col;
       }
 
-      // 5: Aurora mobile (Dark: undulating Northern Lights curtains | Light: frosted crystal shimmer + alpine sun)
-      if (isLight < 0.5) {
-        float skyMask = smoothstep(0.76, 0.32, u.y);
-        vec2 curWave = vec2(
-          sin(u.y * 10.5 - t * 1.1 * spd + u.x * 3.5) * 0.013,
-          cos(u.x * 7.5 + t * 0.85 * spd) * 0.0055
-        ) * skyMask;
-        vec3 col = texture2D(tex, clamp(u + curWave, vec2(0.003), vec2(0.997))).rgb;
-        float auroraMask = skyMask * smoothstep(0.12, 0.50, col.g + col.b - col.r * 0.35);
-        float flow = 0.80 + 0.38 * sin(u.x * 8.5 - t * 1.3 * spd + u.y * 5.2);
-        col *= mix(1.0, flow, auroraMask);
-        return col;
-      } else {
-        float skyClear = smoothstep(0.68, 0.22, u.y) * smoothstep(0.12, 0.28, u.x) * smoothstep(0.88, 0.72, u.x);
-        vec2 drift = vec2(sin(u.y * 8.0 - t * 0.85 * spd) * 0.006, 0.0) * skyClear;
-        vec3 col = texture2D(tex, clamp(u + drift, vec2(0.003), vec2(0.997))).rgb;
-        float frameMask = 1.0 - smoothstep(0.04, 0.22, u.x) * smoothstep(0.96, 0.78, u.x) * smoothstep(0.04, 0.24, u.y) * smoothstep(0.96, 0.76, u.y);
-        float lum = dot(col, vec3(0.299, 0.587, 0.114));
-        float sparkle = pow(0.5 + 0.5 * sin(u.x * 58.0 - u.y * 44.0 + t * 2.2 * spd), 7.0);
-        col += vec3(0.16, 0.22, 0.28) * frameMask * smoothstep(0.55, 0.92, lum) * sparkle;
+      // 4: Forest mobile — stationary pines + drifting fog + wandering fireflies / golden sun-shafts
+      if (mode < 4.5) {
+        if (isLight < 0.5) {
+          float fog = fbm(vec2(u.x * 3.0 - t * 0.09 * spd, u.y * 3.2));
+          col += vec3(0.04, 0.075, 0.06) * smoothstep(0.42, 0.80, fog) * smoothstep(0.85, 0.25, u.y) * 0.65;
+          float flies = driftingOrbs(u, t * spd, 9.5, vec2(0.07, 0.15), 0.095, 2.6);
+          col += vec3(0.95, 0.82, 0.36) * flies * 0.44 * smoothstep(0.20, 0.78, u.y);
+        } else {
+          float shaft = exp(-pow((u.x - 0.54) * 3.2, 2.0)) * smoothstep(0.82, 0.04, u.y);
+          col += vec3(0.12, 0.095, 0.04) * shaft * (0.5 + 0.5 * sin(t * 1.1 * spd - u.y * 3.5));
+          float pollen = driftingOrbs(u, t * spd, 12.0, vec2(0.05, 0.22), 0.08, 2.0);
+          col += vec3(0.95, 0.86, 0.42) * pollen * 0.24;
+        }
         return col;
       }
+
+      // 5: Aurora mobile — stationary jagged snowy peaks & frost + undulating Northern Lights curtains
+      if (isLight < 0.5) {
+        float skyMask = smoothstep(0.75, 0.45, u.y);
+        float cNoise = fbm(vec2(u.x * 4.5 - t * 0.22 * spd, u.y * 2.0));
+        float rays = pow(0.5 + 0.5 * sin(u.x * 16.0 + cNoise * 5.0 - t * 1.05 * spd), 2.4);
+        vec3 auCol = mix(vec3(0.0, 0.94, 0.66), vec3(0.45, 0.28, 0.95), 0.5 + 0.5 * sin(u.x * 4.5 + t * 0.4));
+        col += auCol * skyMask * rays * 0.34;
+      } else {
+        float inner = smoothstep(0.06, 0.20, u.x) * smoothstep(0.94, 0.80, u.x)
+                    * smoothstep(0.04, 0.18, u.y) * smoothstep(0.96, 0.82, u.y);
+        float glint = (1.0 - inner) * pow(0.5 + 0.5 * sin(u.x * 58.0 - u.y * 44.0 + t * 2.1 * spd), 8.0);
+        col += vec3(0.18, 0.25, 0.32) * glint * 0.6;
+        float skyGlow = inner * smoothstep(0.62, 0.18, u.y) * (0.5 + 0.5 * sin(u.x * 10.0 - t * 0.9 * spd));
+        col += vec3(0.04, 0.10, 0.12) * skyGlow * 0.45;
+      }
+      return col;
     }
 
     void main() {
@@ -431,11 +771,27 @@
     return entry;
   }
 
+  const TARGET_FRAME_MS = 33;
+  let rafId = null;
+  let lastFrameTime = 0;
+  let simTime = 0;
+  let smoothEnergy = 1.0;
+
+  function ensureShaderRunning() {
+    if (!document.hidden && !dynBgActive && !videoPlaying && rafId === null) {
+      lastFrameTime = 0;
+      rafId = requestAnimationFrame(render);
+    }
+  }
+
   function syncState(forceInitial = false) {
     const next = getThemeState();
-    if (!forceInitial && next.key === currState.key && currEntry) return;
-    const oldEntry = currEntry && currEntry.ready ? currEntry : null;
+    const changed = forceInitial || next.key !== currState.key || !currEntry;
     currState = next;
+    syncDesiredVideo(next);
+
+    if (!changed) return;
+    const oldEntry = currEntry && currEntry.ready ? currEntry : null;
     loadTextureFor(next, (loaded) => {
       if (next.key !== currState.key) return;
       if (oldEntry && oldEntry !== loaded) {
@@ -448,6 +804,7 @@
       }
       currEntry = loaded;
       canvas.classList.add('ready');
+      ensureShaderRunning();
     });
   }
 
@@ -467,21 +824,18 @@
 
   window.addEventListener('resize', resize);
 
-  const observer = new MutationObserver(() => syncState(false));
-  observer.observe(document.documentElement, {
+  new MutationObserver(() => syncState(false)).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-style', 'data-theme']
   });
 
   const dynArtEl = document.getElementById('dynamicArtBg');
-  let dynBgActive = !!(dynArtEl && dynArtEl.classList.contains('active'));
+  dynBgActive = !!(dynArtEl && dynArtEl.classList.contains('active'));
   if (dynArtEl) {
     new MutationObserver(() => {
       dynBgActive = dynArtEl.classList.contains('active');
-      if (!dynBgActive && !document.hidden && rafId === null) {
-        lastFrameTime = 0;
-        rafId = requestAnimationFrame(render);
-      }
+      pauseOrResumeVideoByVisibility();
+      ensureShaderRunning();
     }).observe(dynArtEl, { attributes: true, attributeFilter: ['class'] });
   }
 
@@ -496,21 +850,12 @@
       currEntry = null;
       prevEntry = null;
       syncState(true);
-      if (!document.hidden && !dynBgActive && rafId === null) {
-        lastFrameTime = 0;
-        rafId = requestAnimationFrame(render);
-      }
+      ensureShaderRunning();
     }
   });
 
-  const TARGET_FRAME_MS = 33;
-  let rafId = null;
-  let lastFrameTime = 0;
-  let simTime = 0;
-  let smoothEnergy = 1.0;
-
   function render(now) {
-    if (document.hidden || dynBgActive) {
+    if (document.hidden || dynBgActive || videoPlaying) {
       rafId = null;
       return;
     }
@@ -522,9 +867,11 @@
     if (!currEntry || !currEntry.ready) return;
 
     const dtSec = elapsed / 1000;
-    const targetEnergy = window.isPlaying ? 1.32 : 1.0;
-    smoothEnergy += (targetEnergy - smoothEnergy) * Math.min(1, dtSec * 3.0);
-    simTime += dtSec;
+    if (liveWallpaperEnabled) {
+      const targetEnergy = window.isPlaying ? 1.32 : 1.0;
+      smoothEnergy += (targetEnergy - smoothEnergy) * Math.min(1, dtSec * 3.0);
+      simTime += dtSec;
+    }
 
     if (fadeProgress < 1.0) {
       fadeProgress = Math.min(1.0, (now - fadeStartMs) / FADE_MS);
@@ -560,11 +907,9 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !dynBgActive && rafId === null) {
-      lastFrameTime = 0;
-      rafId = requestAnimationFrame(render);
-    }
+    pauseOrResumeVideoByVisibility();
+    ensureShaderRunning();
   });
 
-  rafId = requestAnimationFrame(render);
+  ensureShaderRunning();
 })();

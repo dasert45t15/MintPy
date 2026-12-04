@@ -1,4 +1,5 @@
 #include "http_client.h"
+#include "json_safe.h"
 #include "utf_util.h"
 
 #include <windows.h>
@@ -8,10 +9,12 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <fstream>
 #include <mutex>
 #include <regex>
 #include <shared_mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace mintpy {
 
@@ -44,6 +47,48 @@ struct ParsedUrl {
   bool valid = false;
 };
 
+bool is_disallowed_ssrf_host(const std::wstring& raw_host) {
+  std::string h = to_lower_ascii(wide_to_utf8(raw_host));
+  if (h.empty() || h == "localhost" || h == "[::1]" || h == "::1") return true;
+  if (h.rfind("127.", 0) == 0 || h.rfind("0.", 0) == 0 || h.rfind("10.", 0) == 0 ||
+      h.rfind("192.168.", 0) == 0 || h.rfind("169.254.", 0) == 0) {
+    return true;
+  }
+  if (h.rfind("172.", 0) == 0) {
+    try {
+      int second = std::stoi(h.substr(4));
+      if (second >= 16 && second <= 31) return true;
+    } catch (...) {}
+  }
+  return false;
+}
+
+std::wstring quote_win32_arg(const std::wstring& raw) {
+  std::wstring s;
+  s.reserve(raw.size());
+  for (wchar_t ch : raw) {
+    if (ch >= 0x20 && ch != L'\x7f') s.push_back(ch);
+  }
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (wchar_t ch : s) {
+    if (ch == L'\\') {
+      ++backslashes;
+    } else if (ch == L'"') {
+      out.append(backslashes * 2 + 1, L'\\');
+      out.push_back(L'"');
+      backslashes = 0;
+    } else {
+      out.append(backslashes, L'\\');
+      backslashes = 0;
+      out.push_back(ch);
+    }
+  }
+  out.append(backslashes * 2, L'\\');
+  out.push_back(L'"');
+  return out;
+}
+
 ParsedUrl parse_url(const std::string& url) {
   ParsedUrl res;
   std::wstring wurl = utf8_to_wide(url);
@@ -56,8 +101,14 @@ ParsedUrl parse_url(const std::string& url) {
   if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &uc)) {
     return res;
   }
+  if (uc.nScheme != INTERNET_SCHEME_HTTPS && uc.nScheme != INTERNET_SCHEME_HTTP) {
+    return res;
+  }
   res.https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
   res.host.assign(uc.lpszHostName, uc.dwHostNameLength);
+  if (is_disallowed_ssrf_host(res.host)) {
+    return res;
+  }
   res.port = uc.nPort;
   if (uc.dwUrlPathLength > 0) res.path_and_query.assign(uc.lpszUrlPath, uc.dwUrlPathLength);
   else res.path_and_query = L"/";
@@ -339,12 +390,291 @@ bool HttpClient::stream_url(
   return success;
 }
 
+bool contains_non_music_spam(const std::string& title, const std::string& artist, const std::string& query) {
+  std::string hay = to_lower_ascii(title + " " + artist);
+  std::string qlow = to_lower_ascii(query);
+  // UTF-8 lowercase helper for Cyrillic common non-music video words
+  static const char* spam_tokens[] = {
+      "unboxing", "gameplay", "walkthrough", "let's play", "lets play", "podcast",
+      "interview", "tutorial", "how to ", "review", "haul", "shopping", "vlog",
+      "episode ", "trailer", "reaction", "tier list",
+      "магазин", "Магазин", "МАГАЗИН", "купить", "Купить", "скидк", "Скидк",
+      "распаковк", "Распаковк", "обзор ", "Обзор ", "влог", "Влог",
+      "подкаст", "Подкаст", "интервью", "Интервью", "прохожден", "Прохожден",
+      "летсплей", "Летсплей", "туториал", "Туториал", "гайд ", "Гайд ",
+      "угадай ", "Угадай ", "рецепт", "Рецепт", "ремонт", "Ремонт",
+      "новости", "Новости", "стрим ", "Стрим ", "реакци", "Реакци"
+  };
+  for (const char* tok : spam_tokens) {
+    std::string t_str(tok);
+    std::string t_low = to_lower_ascii(t_str);
+    if ((title.find(t_str) != std::string::npos || hay.find(t_low) != std::string::npos) &&
+        query.find(t_str) == std::string::npos && qlow.find(t_low) == std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool is_music_duration_valid(int dur_sec, const std::string& query) {
+  if (dur_sec <= 0) return false;
+  if (dur_sec < 35) return false;  // Filter out Shorts, intros, and ad clips
+  std::string qlow = to_lower_ascii(query);
+  bool wants_long = (qlow.find("mix") != std::string::npos || qlow.find("playlist") != std::string::npos ||
+                     qlow.find("hour") != std::string::npos || qlow.find("ost") != std::string::npos ||
+                     qlow.find("full album") != std::string::npos || query.find("микс") != std::string::npos ||
+                     query.find("Микс") != std::string::npos || query.find("плейлист") != std::string::npos ||
+                     query.find("альбом") != std::string::npos || query.find("час") != std::string::npos);
+  if (!wants_long && dur_sec > 1500) return false;  // > 25 min talk shows / vlogs
+  return true;
+}
+
+void parse_ytm_search_items(const nlohmann::json& data, const std::string& query, int max_results,
+                            std::unordered_set<std::string>& seen, nlohmann::json& out) {
+  try {
+    const auto& tabs = data["contents"]["tabbedSearchResultsRenderer"]["tabs"];
+    if (!tabs.is_array() || tabs.empty()) return;
+    const auto& sections = tabs[0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    if (!sections.is_array()) return;
+
+    for (const auto& sec : sections) {
+      if (!sec.contains("musicShelfRenderer")) continue;
+      const auto& items = sec["musicShelfRenderer"]["contents"];
+      if (!items.is_array()) continue;
+      for (const auto& it : items) {
+        if (!it.contains("musicResponsiveListItemRenderer")) continue;
+        const auto& m = it["musicResponsiveListItemRenderer"];
+        std::string vid;
+        if (m.contains("playlistItemData") && m["playlistItemData"].is_object()) {
+          vid = m["playlistItemData"].value("videoId", "");
+        }
+        if (vid.empty()) {
+          try {
+            vid = m["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"].value("videoId", "");
+          } catch (...) {}
+        }
+        if (vid.size() != 11 || seen.count(vid)) continue;
+
+        const auto& cols = m["flexColumns"];
+        if (!cols.is_array() || cols.empty()) continue;
+        std::string title;
+        try {
+          title = cols[0]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0].value("text", "");
+        } catch (...) {}
+        if (title.empty()) continue;
+
+        std::string artist = "YouTube Music";
+        std::string album;
+        int dur_sec = 0;
+        if (cols.size() > 1) {
+          try {
+            const auto& runs = cols[1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"];
+            if (runs.is_array()) {
+              std::vector<std::string> parts;
+              std::string cur;
+              for (const auto& r : runs) {
+                std::string tx = r.value("text", "");
+                if (tx == " • " || tx == " · ") {
+                  if (!cur.empty()) { parts.push_back(cur); cur.clear(); }
+                } else {
+                  cur += tx;
+                }
+              }
+              if (!cur.empty()) parts.push_back(cur);
+              for (const auto& p : parts) {
+                int parsed_d = parse_duration_str(p);
+                if (parsed_d > 0) {
+                  dur_sec = parsed_d;
+                } else if (artist == "YouTube Music" && p != "Песня" && p != "Song" && p != "Видео" && p != "Video") {
+                  artist = p;
+                } else if (album.empty() && p != "Песня" && p != "Song" && p != "Видео" && p != "Video") {
+                  album = p;
+                }
+              }
+            }
+          } catch (...) {}
+        }
+
+        if (dur_sec > 0 && !is_music_duration_valid(dur_sec, query)) continue;
+        if (contains_non_music_spam(title, artist, query)) continue;
+
+        std::string artwork;
+        try {
+          const auto& thumbs = m["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"];
+          if (thumbs.is_array() && !thumbs.empty()) {
+            artwork = thumbs.back().value("url", "");
+          }
+        } catch (...) {}
+
+        seen.insert(vid);
+        out.push_back({
+            {"id", "yt:" + vid},
+            {"title", title},
+            {"artist", artist},
+            {"album", album},
+            {"artwork", artwork},
+            {"duration", dur_sec},
+            {"source", "youtube"}
+        });
+        if (static_cast<int>(out.size()) >= max_results) return;
+      }
+    }
+  } catch (...) {}
+}
+
+static std::string clean_topic_artist(std::string artist) {
+  static const std::string suffix = " - Topic";
+  if (artist.size() > suffix.size() &&
+      artist.compare(artist.size() - suffix.size(), suffix.size(), suffix) == 0) {
+    artist.resize(artist.size() - suffix.size());
+  }
+  return trim_copy(artist);
+}
+
+static std::string extract_youtube_video_id_from_text(const std::string& text) {
+  static const std::regex vid_url_re(
+      R"((?:music\.youtube\.com|www\.youtube\.com|m\.youtube\.com|youtube\.com)/(?:watch\?(?:[^#\s]*&)?v=|shorts/|embed/|live/)([A-Za-z0-9_-]{11})|youtu\.be/([A-Za-z0-9_-]{11}))",
+      std::regex::icase);
+  std::smatch m;
+  if (std::regex_search(text, m, vid_url_re)) {
+    if (m[1].matched) return m[1].str();
+    if (m[2].matched) return m[2].str();
+  }
+  return {};
+}
+
+nlohmann::json HttpClient::youtube_lookup_video(const std::string& video_id) {
+  if (video_id.size() != 11) return nullptr;
+  auto try_player = [&](const std::string& host, const std::string& client_name, const std::string& client_ver) -> nlohmann::json {
+    nlohmann::json payload = {
+      {"context", {{"client", {{"clientName", client_name}, {"clientVersion", client_ver}, {"hl", "ru"}, {"gl", "RU"}}}}},
+      {"videoId", video_id}
+    };
+    auto resp = request("POST", host + "/youtubei/v1/player?prettyPrint=false", payload.dump(),
+                        {{"Content-Type", "application/json"}, {"Accept", "application/json"},
+                         {"Origin", host}, {"Referer", host + "/"}}, 8500);
+    if (!resp.ok() || resp.body.empty()) return nullptr;
+    try {
+      auto d = nlohmann::json::parse(resp.body);
+      if (!d.contains("videoDetails") || !d["videoDetails"].is_object()) return nullptr;
+      const auto& vd = d["videoDetails"];
+      std::string title = jstr(vd, "title", "");
+      if (title.empty()) return nullptr;
+      std::string artist = clean_topic_artist(jstr(vd, "author", "YouTube Music"));
+      if (artist.empty()) artist = "YouTube Music";
+      int dur = 0;
+      try { dur = std::stoi(jstr(vd, "lengthSeconds", "0")); } catch (...) { dur = static_cast<int>(jnum(vd, "lengthSeconds", 0.0)); }
+      std::string art = "https://i.ytimg.com/vi/" + video_id + "/hqdefault.jpg";
+      if (vd.contains("thumbnail") && vd["thumbnail"].contains("thumbnails") &&
+          vd["thumbnail"]["thumbnails"].is_array() && !vd["thumbnail"]["thumbnails"].empty()) {
+        std::string u = jstr(vd["thumbnail"]["thumbnails"].back(), "url", "");
+        if (!u.empty()) art = u;
+      }
+      return nlohmann::json{
+        {"id", "yt:" + video_id},
+        {"title", title},
+        {"artist", artist},
+        {"album", ""},
+        {"artwork", art},
+        {"duration", dur},
+        {"source", "youtube"}
+      };
+    } catch (...) {
+      return nullptr;
+    }
+  };
+
+  auto res = try_player("https://music.youtube.com", "WEB_REMIX", "1.20250317.01.00");
+  if (res.is_object()) return res;
+  res = try_player("https://www.youtube.com", "WEB", "2.20250317.00.00");
+  if (res.is_object()) return res;
+
+  // Lightweight oEmbed fallback
+  auto oe = request("GET", "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=" + video_id + "&format=json",
+                    "", {{"Accept", "application/json"}}, 7000);
+  if (oe.ok() && !oe.body.empty()) {
+    try {
+      auto d = nlohmann::json::parse(oe.body);
+      std::string title = jstr(d, "title", "");
+      if (!title.empty()) {
+        std::string artist = clean_topic_artist(jstr(d, "author_name", "YouTube"));
+        std::string art = jstr(d, "thumbnail_url", "https://i.ytimg.com/vi/" + video_id + "/hqdefault.jpg");
+        return nlohmann::json{
+          {"id", "yt:" + video_id},
+          {"title", title},
+          {"artist", artist.empty() ? "YouTube" : artist},
+          {"album", ""},
+          {"artwork", art},
+          {"duration", 0},
+          {"source", "youtube"}
+        };
+      }
+    } catch (...) {}
+  }
+  return nullptr;
+}
+
 nlohmann::json HttpClient::youtube_search(const std::string& query, int max_results) {
   nlohmann::json tracks = nlohmann::json::array();
-  if (query.empty()) return tracks;
+  std::string trimmed_q = trim_copy(query);
+  if (trimmed_q.empty()) return tracks;
 
+  // 0a. Direct YouTube / YouTube Music track URL pasted into Search
+  std::string direct_vid = extract_youtube_video_id_from_text(trimmed_q);
+  if (!direct_vid.empty()) {
+    auto found = youtube_lookup_video(direct_vid);
+    if (found.is_object()) {
+      tracks.push_back(found);
+      return tracks;
+    }
+  }
+
+  // 0b. Playlist URL pasted into Search (YouTube Music, YouTube, Spotify, Yandex Music)
+  {
+    std::string qlow = to_lower_ascii(trimmed_q);
+    if (qlow.find("list=") != std::string::npos ||
+        qlow.find("open.spotify.com/") != std::string::npos ||
+        qlow.find("music.yandex.") != std::string::npos) {
+      try {
+        auto imp = import_playlist_from_url(trimmed_q, L"");
+        if (imp.is_object() && imp.contains("tracks") && imp["tracks"].is_array() && !imp["tracks"].empty()) {
+          return imp["tracks"];
+        }
+      } catch (...) {}
+    }
+  }
+
+  std::unordered_set<std::string> seen;
+
+  // 1. Primary: Official YouTube Music catalog (Songs + Music Videos — zero non-music vlogs/shops)
+  const nlohmann::json ytm_ctx = {
+      {"client", {{"clientName", "WEB_REMIX"}, {"clientVersion", "1.20250317.01.00"}, {"hl", "ru"}, {"gl", "RU"}}}
+  };
+  const std::map<std::string, std::string> ytm_headers = {
+      {"Content-Type", "application/json"},
+      {"Accept", "application/json"},
+      {"Origin", "https://music.youtube.com"},
+      {"Referer", "https://music.youtube.com/"}
+  };
+
+  for (const char* filter_params : {"EgWKAQIIAWoKEAkQBRAKEAMQBA==", "EgWKAQJQAWoKEAkQBRAKEAMQBA=="}) {
+    if (static_cast<int>(tracks.size()) >= max_results) break;
+    nlohmann::json ytm_payload = {{"context", ytm_ctx}, {"query", query}, {"params", filter_params}};
+    auto ytm_resp = request("POST", "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
+                            ytm_payload.dump(), ytm_headers, 8500);
+    if (ytm_resp.ok() && !ytm_resp.body.empty()) {
+      try {
+        parse_ytm_search_items(nlohmann::json::parse(ytm_resp.body), query, max_results, seen, tracks);
+      } catch (...) {}
+    }
+    if (static_cast<int>(tracks.size()) >= 12) break;
+  }
+
+  if (static_cast<int>(tracks.size()) >= 8) return tracks;
+
+  // 2. Fallback for rare OSTs/remixes: YouTube Search with strict music duration & spam filter
   nlohmann::json payload = {
-      {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20240601.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
+      {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
       {"query", query}
   };
   auto resp = request(
@@ -352,7 +682,7 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
       "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
       payload.dump(),
       {{"Content-Type", "application/json"}, {"Accept", "application/json"}},
-      10000);
+      9000);
   if (!resp.ok() || resp.body.empty()) return tracks;
 
   try {
@@ -367,9 +697,8 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
         if (!it.contains("videoRenderer")) continue;
         const auto& v = it["videoRenderer"];
         std::string vid = v.value("videoId", "");
-        if (vid.empty()) continue;
+        if (vid.size() != 11 || seen.count(vid)) continue;
 
-        // Skip livestreams
         bool is_live = false;
         if (v.contains("badges") && v["badges"].is_array()) {
           for (const auto& b : v["badges"]) {
@@ -380,6 +709,8 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
         }
         std::string durText = v.value("lengthText", nlohmann::json::object()).value("simpleText", "");
         if (is_live || durText.empty()) continue;
+        int dur_sec = parse_duration_str(durText);
+        if (!is_music_duration_valid(dur_sec, query)) continue;
 
         std::string title;
         if (v.contains("title") && v["title"].contains("runs") && !v["title"]["runs"].empty()) {
@@ -391,17 +722,20 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
         if (v.contains("ownerText") && v["ownerText"].contains("runs") && !v["ownerText"]["runs"].empty()) {
           artist = v["ownerText"]["runs"][0].value("text", "YouTube");
         }
+        if (title.empty() || contains_non_music_spam(title, artist, query)) continue;
+
         std::string artwork;
         if (v.contains("thumbnail") && v["thumbnail"].contains("thumbnails") && v["thumbnail"]["thumbnails"].is_array() && !v["thumbnail"]["thumbnails"].empty()) {
           artwork = v["thumbnail"]["thumbnails"].back().value("url", "");
         }
 
+        seen.insert(vid);
         tracks.push_back({
             {"id", "yt:" + vid},
             {"title", title},
             {"artist", artist},
             {"artwork", artwork},
-            {"duration", parse_duration_str(durText)},
+            {"duration", dur_sec},
             {"source", "youtube"}
         });
         if (static_cast<int>(tracks.size()) >= max_results) return tracks;
@@ -411,6 +745,107 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
   return tracks;
 }
 
+nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int max_results) {
+  nlohmann::json out = nlohmann::json::array();
+  std::string vid = raw_video_id;
+  if (vid.rfind("yt:", 0) == 0) vid = vid.substr(3);
+  static const std::regex id_re(R"(^[A-Za-z0-9_-]{11}$)");
+  if (!std::regex_match(vid, id_re)) return out;
+
+  nlohmann::json payload = {
+      {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
+      {"videoId", vid}
+  };
+  auto resp = request("POST", "https://www.youtube.com/youtubei/v1/next?prettyPrint=false", payload.dump(),
+                      {{"Content-Type", "application/json"}, {"Accept", "application/json"}}, 9000);
+  if (!resp.ok() || resp.body.empty()) return out;
+
+  try {
+    auto data = nlohmann::json::parse(resp.body);
+    const auto& results = data["contents"]["twoColumnWatchNextResults"]["secondaryResults"]["secondaryResults"]["results"];
+    if (!results.is_array()) return out;
+    std::unordered_set<std::string> seen{vid};
+
+    for (const auto& item : results) {
+      if (item.contains("lockupViewModel")) {
+        const auto& l = item["lockupViewModel"];
+        std::string cid = l.value("contentId", "");
+        if (cid.size() != 11 || seen.count(cid)) continue;
+
+        bool has_music_badge = false;
+        int dur_sec = 0;
+        try {
+          const auto& overlays = l["contentImage"]["thumbnailViewModel"]["overlays"];
+          if (overlays.is_array()) {
+            for (const auto& ov : overlays) {
+              if (!ov.contains("thumbnailBottomOverlayViewModel")) continue;
+              for (const auto& b : ov["thumbnailBottomOverlayViewModel"]["badges"]) {
+                const auto& tb = b["thumbnailBadgeViewModel"];
+                std::string txt = tb.value("text", "");
+                if (!txt.empty() && dur_sec == 0) dur_sec = parse_duration_str(txt);
+                if (tb.contains("icon") && tb["icon"]["sources"][0]["clientResource"].value("imageName", "") == "MUSIC") {
+                  has_music_badge = true;
+                }
+              }
+            }
+          }
+        } catch (...) {}
+
+        // Strictly require YouTube's own MUSIC classification badge!
+        if (!has_music_badge || dur_sec < 35 || dur_sec > 1200) continue;
+
+        std::string title;
+        try { title = l["metadata"]["lockupMetadataViewModel"]["title"].value("content", ""); } catch (...) {}
+        std::string artist = "YouTube Music";
+        try {
+          artist = l["metadata"]["lockupMetadataViewModel"]["metadata"]["contentMetadataViewModel"]["metadataRows"][0]["metadataParts"][0]["text"].value("content", "YouTube Music");
+        } catch (...) {}
+        if (title.empty() || contains_non_music_spam(title, artist, "")) continue;
+
+        std::string artwork;
+        try {
+          const auto& srcs = l["contentImage"]["thumbnailViewModel"]["image"]["sources"];
+          if (srcs.is_array() && !srcs.empty()) artwork = srcs.back().value("url", "");
+        } catch (...) {}
+
+        seen.insert(cid);
+        out.push_back({
+            {"id", "yt:" + cid},
+            {"title", title},
+            {"artist", artist},
+            {"artwork", artwork},
+            {"duration", dur_sec},
+            {"source", "youtube"}
+        });
+      } else if (item.contains("compactVideoRenderer")) {
+        const auto& cv = item["compactVideoRenderer"];
+        std::string cid = cv.value("videoId", "");
+        if (cid.size() != 11 || seen.count(cid)) continue;
+        std::string dur_txt = cv.value("lengthText", nlohmann::json::object()).value("simpleText", "");
+        int dur_sec = parse_duration_str(dur_txt);
+        if (dur_sec < 35 || dur_sec > 900) continue;
+        std::string title = cv.value("title", nlohmann::json::object()).value("simpleText", "");
+        std::string artist = "YouTube Music";
+        try { artist = cv["longBylineText"]["runs"][0].value("text", "YouTube Music"); } catch (...) {}
+        if (title.empty() || contains_non_music_spam(title, artist, "")) continue;
+        std::string artwork;
+        try { artwork = cv["thumbnail"]["thumbnails"].back().value("url", ""); } catch (...) {}
+        seen.insert(cid);
+        out.push_back({
+            {"id", "yt:" + cid},
+            {"title", title},
+            {"artist", artist},
+            {"artwork", artwork},
+            {"duration", dur_sec},
+            {"source", "youtube"}
+        });
+      }
+      if (static_cast<int>(out.size()) >= max_results) break;
+    }
+  } catch (...) {}
+  return out;
+}
+
 std::string HttpClient::run_ytdlp(const std::wstring& ytdlp_path, const std::vector<std::wstring>& args, int timeout_ms) {
   if (ytdlp_path.empty()) return {};
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
@@ -418,9 +853,9 @@ std::string HttpClient::run_ytdlp(const std::wstring& ytdlp_path, const std::vec
   if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return {};
   SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
-  std::wstring cmd = L"\"" + ytdlp_path + L"\"";
+  std::wstring cmd = quote_win32_arg(ytdlp_path);
   for (const auto& a : args) {
-    cmd += L" \"" + a + L"\"";
+    cmd += L" " + quote_win32_arg(a);
   }
 
   HANDLE hNul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -543,9 +978,9 @@ ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or
   if (!ytdlp_path.empty()) {
     std::wstring target = L"https://www.youtube.com/watch?v=" + utf8_to_wide(real_id);
     static const std::vector<std::vector<std::wstring>> ytdlp_attempts = {
-        {L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio[ext=m4a]/bestaudio"},
-        {L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio/best"},
-        {L"--no-warnings", L"--no-playlist", L"--extractor-args", L"youtube:player_client=tv,android", L"-j", L"-f", L"bestaudio/best"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio[ext=m4a]/bestaudio", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"-j", L"-f", L"bestaudio/best", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--extractor-args", L"youtube:player_client=tv,android", L"-j", L"-f", L"bestaudio/best", L"--"},
     };
     for (const auto& base_args : ytdlp_attempts) {
       auto args = base_args;
@@ -686,12 +1121,26 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
   if (url.empty()) throw std::runtime_error("URL cannot be empty");
   if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) url = "https://" + url;
 
-  // 1. Spotify Embed __NEXT_DATA__
+  auto clean_nbsp = [](std::string s) {
+    size_t pos = 0;
+    while ((pos = s.find("\xC2\xA0", pos)) != std::string::npos) {
+      s.replace(pos, 2, " ");
+    }
+    return trim_copy(s);
+  };
+
+  // 1. Spotify Embed __NEXT_DATA__ (supports /intl-xx/, track, album, playlist)
   if (url.find("spotify.com") != std::string::npos) {
+    static const std::regex sp_re(R"(open\.spotify\.com/(?:intl-[A-Za-z0-9_-]+/)?(playlist|album|track)/([A-Za-z0-9]+))", std::regex::icase);
+    std::smatch spm;
     std::string embed = url;
-    auto pos = embed.find("open.spotify.com/");
-    if (pos != std::string::npos && embed.find("/embed/") == std::string::npos) {
-      embed.replace(pos, std::string("open.spotify.com/").size(), "open.spotify.com/embed/");
+    if (std::regex_search(url, spm, sp_re)) {
+      embed = "https://open.spotify.com/embed/" + spm[1].str() + "/" + spm[2].str();
+    } else {
+      auto pos = embed.find("open.spotify.com/");
+      if (pos != std::string::npos && embed.find("/embed/") == std::string::npos) {
+        embed.replace(pos, std::string("open.spotify.com/").size(), "open.spotify.com/embed/");
+      }
     }
     auto r = request("GET", embed, "", {}, 12000);
     if (!r.ok()) throw std::runtime_error("Spotify fetch failed (" + std::to_string(r.status) + ")");
@@ -702,30 +1151,42 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
     if (json_start == std::string::npos || json_end == std::string::npos) throw std::runtime_error("Malformed Spotify response");
     auto parsed = nlohmann::json::parse(r.body.substr(json_start + 1, json_end - json_start - 1));
     const auto& entity = parsed["props"]["pageProps"]["state"]["data"]["entity"];
-    std::string plName = trim_copy(entity.value("name", "Spotify Playlist"));
+    std::string plName = trim_copy(jstr(entity, "name", jstr(entity, "title", "Spotify Playlist")));
     nlohmann::json tracks = nlohmann::json::array();
-    if (entity.contains("trackList") && entity["trackList"].is_array()) {
-      for (const auto& t : entity["trackList"]) {
-        std::string tArtist = t.value("subtitle", "Unknown");
-        std::string tTitle = t.value("title", "Unknown");
-        if (tTitle.empty() || tTitle == "Unknown") continue;
-        tracks.push_back({
-            {"id", "yt:ytsearch:" + url_encode(tArtist + " - " + tTitle)},
-            {"title", tTitle},
-            {"artist", tArtist},
-            {"album", ""},
-            {"artwork", ""},
-            {"duration", static_cast<int>(std::round(t.value("duration", 0.0) / 1000.0))},
-            {"source", "youtube"}
-        });
+    auto push_sp = [&](const nlohmann::json& t) {
+      std::string tTitle = trim_copy(jstr(t, "title", jstr(t, "name", "")));
+      if (tTitle.empty() || tTitle == "Unknown") return;
+      std::string tArtist = clean_nbsp(jstr(t, "subtitle", ""));
+      if (tArtist.empty() && t.contains("artists") && t["artists"].is_array()) {
+        for (const auto& a : t["artists"]) {
+          std::string nm = trim_copy(jstr(a, "name", ""));
+          if (!nm.empty()) { if (!tArtist.empty()) tArtist += ", "; tArtist += nm; }
+        }
       }
+      if (tArtist.empty()) tArtist = "Unknown";
+      tracks.push_back({
+          {"id", "yt:ytsearch:" + url_encode(tArtist + " - " + tTitle)},
+          {"title", tTitle},
+          {"artist", tArtist},
+          {"album", ""},
+          {"artwork", ""},
+          {"duration", static_cast<int>(std::round(jnum(t, "duration", 0.0) / 1000.0))},
+          {"source", "youtube"}
+      });
+    };
+    if (entity.contains("trackList") && entity["trackList"].is_array()) {
+      for (const auto& t : entity["trackList"]) push_sp(t);
+    } else if (spm.size() >= 2 && spm[1].str() == "track") {
+      push_sp(entity);
     }
+    if (tracks.empty()) throw std::runtime_error("Spotify playlist appears empty or private");
     return {{"name", "Spotify: " + plName}, {"tracks", tracks}};
   }
 
-  // 2. Yandex Music fast handlers
+  // 2. Yandex Music (legacy users/.../playlists/..., modern UUID playlists/..., albums)
   if (url.find("music.yandex.") != std::string::npos || url.find("yandex.ru") != std::string::npos) {
     static const std::regex pl_re(R"(/users/([^/?#]+)/playlists/(\d+))");
+    static const std::regex pl_uuid_re(R"(/playlists/([A-Za-z0-9._-]+))");
     static const std::regex alb_re(R"(/album/(\d+))");
     std::smatch m;
     nlohmann::json tracks = nlohmann::json::array();
@@ -743,35 +1204,63 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
       };
     };
 
+    auto append_yandex_tracks = [&](const nlohmann::json& arr, const std::string& fallback_cov, const std::string& alb_title) {
+      if (!arr.is_array()) return;
+      for (const auto& raw_item : arr) {
+        if (!raw_item.is_object()) continue;
+        const auto& t = (raw_item.contains("track") && raw_item["track"].is_object()) ? raw_item["track"] : raw_item;
+        std::string title = jstr(t, "title", "");
+        if (title.empty()) continue;
+        std::string artists;
+        if (t.contains("artists") && t["artists"].is_array()) {
+          for (const auto& a : t["artists"]) {
+            std::string n = jstr(a, "name", "");
+            if (!n.empty()) { if (!artists.empty()) artists += ", "; artists += n; }
+          }
+        }
+        if (artists.empty()) artists = "Unknown";
+        std::string cov = jstr(t, "coverUri", jstr(t, "ogImage", fallback_cov));
+        std::string art;
+        if (!cov.empty()) {
+          auto p = cov.find("%%");
+          if (p != std::string::npos) cov.replace(p, 2, "400x400");
+          art = (cov.rfind("http", 0) == 0) ? cov : ("https://" + cov);
+        }
+        int dur = static_cast<int>(std::round(jnum(t, "durationMs", 0.0) / 1000.0));
+        tracks.push_back(make_yandex_track(title, artists, dur, art, alb_title));
+      }
+    };
+
     if (std::regex_search(url, m, pl_re)) {
       std::string handler = "https://music.yandex.ru/handlers/playlist.jsx?owner=" + m[1].str() + "&kinds=" + m[2].str();
       auto r = request("GET", handler, "", {{"X-Retpath-Y", "https://music.yandex.ru"}, {"Accept", "application/json"}}, 12000);
       if (r.ok()) {
         try {
           auto data = nlohmann::json::parse(r.body);
-          if (data.contains("playlist")) {
+          if (data.contains("playlist") && data["playlist"].is_object()) {
             const auto& pl = data["playlist"];
-            plName = "Яндекс: " + pl.value("title", "Плейлист");
-            for (const auto& t : pl["tracks"]) {
-              std::string title = t.value("title", "");
-              if (title.empty()) continue;
-              std::string artists;
-              if (t.contains("artists") && t["artists"].is_array()) {
-                for (const auto& a : t["artists"]) {
-                  std::string n = a.value("name", "");
-                  if (!n.empty()) { if (!artists.empty()) artists += ", "; artists += n; }
-                }
-              }
-              if (artists.empty()) artists = "Unknown";
-              std::string cov = t.value("coverUri", "");
-              std::string art;
-              if (!cov.empty()) {
-                auto p = cov.find("%%");
-                if (p != std::string::npos) cov.replace(p, 2, "400x400");
-                art = "https://" + cov;
-              }
-              tracks.push_back(make_yandex_track(title, artists, static_cast<int>(std::round(t.value("durationMs", 0.0) / 1000.0)), art, ""));
-            }
+            plName = "Яндекс: " + jstr(pl, "title", "Плейлист");
+            append_yandex_tracks(pl.value("tracks", nlohmann::json::array()), "", "");
+          }
+        } catch (...) {}
+      }
+    } else if (std::regex_search(url, m, pl_uuid_re)) {
+      std::string uuid = m[1].str();
+      for (const std::string& ep : {
+               "https://api.music.yandex.net/playlist/" + uuid,
+               "https://music.yandex.ru/handlers/playlist.jsx?uuid=" + uuid
+           }) {
+        auto r = request("GET", ep, "", {{"Accept", "application/json"}, {"X-Retpath-Y", "https://music.yandex.ru"}}, 12000);
+        if (!r.ok() || r.body.empty()) continue;
+        try {
+          auto d = nlohmann::json::parse(r.body);
+          const auto& root = d.contains("result") && d["result"].is_object()
+                                 ? d["result"]
+                                 : (d.contains("playlist") && d["playlist"].is_object() ? d["playlist"] : d);
+          if (root.is_object() && root.contains("tracks")) {
+            plName = "Яндекс: " + jstr(root, "title", "Плейлист");
+            append_yandex_tracks(root["tracks"], "", "");
+            if (!tracks.empty()) break;
           }
         } catch (...) {}
       }
@@ -781,35 +1270,11 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
       if (r.ok()) {
         try {
           auto data = nlohmann::json::parse(r.body);
-          std::string albTitle = data.value("title", "Альбом");
+          std::string albTitle = jstr(data, "title", "Альбом");
           plName = "Яндекс: " + albTitle;
-          std::string albCov = data.value("coverUri", "");
-          auto extract_tracks = [&](const nlohmann::json& arr) {
-            for (const auto& t : arr) {
-              std::string title = t.value("title", "");
-              if (title.empty()) continue;
-              std::string artists;
-              if (t.contains("artists") && t["artists"].is_array()) {
-                for (const auto& a : t["artists"]) {
-                  std::string n = a.value("name", "");
-                  if (!n.empty()) { if (!artists.empty()) artists += ", "; artists += n; }
-                }
-              }
-              if (artists.empty()) artists = "Unknown";
-              std::string cov = t.value("coverUri", albCov);
-              std::string art;
-              if (!cov.empty()) {
-                auto p = cov.find("%%");
-                if (p != std::string::npos) cov.replace(p, 2, "400x400");
-                art = "https://" + cov;
-              }
-              tracks.push_back(make_yandex_track(title, artists, static_cast<int>(std::round(t.value("durationMs", 0.0) / 1000.0)), art, albTitle));
-            }
-          };
+          std::string albCov = jstr(data, "coverUri", "");
           if (data.contains("volumes") && data["volumes"].is_array()) {
-            for (const auto& vol : data["volumes"]) {
-              if (vol.is_array()) extract_tracks(vol);
-            }
+            for (const auto& vol : data["volumes"]) append_yandex_tracks(vol, albCov, albTitle);
           }
         } catch (...) {}
       }
@@ -818,62 +1283,194 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
     throw std::runtime_error("Не удалось загрузить открытый плейлист Яндекс Музыки");
   }
 
-  // 3. YouTube Playlist via Innertube browse -> fallback yt-dlp
+  // 3. YouTube & YouTube Music Playlist via WEB_REMIX -> WEB recursive browse -> yt-dlp fallback
   static const std::regex yt_list_re(R"([?&]list=([A-Za-z0-9_-]+))");
   std::smatch lm;
   if (std::regex_search(url, lm, yt_list_re)) {
-    nlohmann::json payload = {
-        {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20240601.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
-        {"browseId", "VL" + lm[1].str()}
+    std::string raw_id = lm[1].str();
+    std::string browse_id = (raw_id.rfind("VL", 0) == 0) ? raw_id : ("VL" + raw_id);
+    nlohmann::json tracks = nlohmann::json::array();
+    std::unordered_set<std::string> seen;
+    std::string plTitle = "YouTube Playlist";
+
+    auto runs_text = [](const nlohmann::json& node) -> std::string {
+      if (!node.is_object()) return {};
+      if (node.contains("simpleText") && node["simpleText"].is_string()) return node["simpleText"].get<std::string>();
+      if (node.contains("content") && node["content"].is_string()) return node["content"].get<std::string>();
+      if (node.contains("runs") && node["runs"].is_array()) {
+        std::string out;
+        for (const auto& r : node["runs"]) out += jstr(r, "text", "");
+        return out;
+      }
+      return {};
     };
-    auto r = request("POST", "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", payload.dump(),
-                     {{"Content-Type", "application/json"}, {"Accept", "application/json"}}, 12000);
-    if (r.ok()) {
-      try {
-        auto d = nlohmann::json::parse(r.body);
-        std::string plTitle = d["header"]["playlistHeaderRenderer"]["title"].value("simpleText", "YouTube Playlist");
-        nlohmann::json tracks = nlohmann::json::array();
-        const auto& tabs = d["contents"]["twoColumnBrowseResultsRenderer"]["tabs"];
-        if (tabs.is_array() && !tabs.empty()) {
-          const auto& items = tabs[0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0]["itemSectionRenderer"]["contents"][0]["playlistVideoListRenderer"]["contents"];
-          if (items.is_array()) {
-            for (const auto& it : items) {
-              if (!it.contains("playlistVideoRenderer")) continue;
-              const auto& pv = it["playlistVideoRenderer"];
-              std::string vid = pv.value("videoId", "");
-              if (vid.empty()) continue;
-              std::string tTitle = pv["title"]["runs"][0].value("text", "Unknown");
-              std::string tArt = pv["shortBylineText"]["runs"][0].value("text", "YouTube");
-              std::string thumb = pv["thumbnail"]["thumbnails"].back().value("url", "");
-              int dur = 0;
-              try { dur = std::stoi(pv.value("lengthSeconds", "0")); } catch (...) {}
-              tracks.push_back({{"id", "yt:" + vid}, {"title", tTitle}, {"artist", tArt}, {"album", ""}, {"artwork", thumb}, {"duration", dur}, {"source", "youtube"}});
+
+    // 3a. Try YouTube Music WEB_REMIX first (preserves clean song artist & title)
+    {
+      nlohmann::json ytm_payload = {
+        {"context", {{"client", {{"clientName", "WEB_REMIX"}, {"clientVersion", "1.20250317.01.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
+        {"browseId", browse_id}
+      };
+      auto r = request("POST", "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", ytm_payload.dump(),
+                       {{"Content-Type", "application/json"}, {"Accept", "application/json"},
+                        {"Origin", "https://music.youtube.com"}, {"Referer", "https://music.youtube.com/"}}, 12000);
+      if (r.ok() && !r.body.empty()) {
+        try {
+          auto d = nlohmann::json::parse(r.body);
+          if (d.contains("header")) {
+            auto try_hdr_title = [&](const char* key) {
+              if (d["header"].contains(key) && d["header"][key].is_object()) {
+                std::string t = trim_copy(runs_text(d["header"][key].value("title", nlohmann::json::object())));
+                if (!t.empty()) plTitle = t;
+              }
+            };
+            try_hdr_title("musicResponsiveHeaderRenderer");
+            try_hdr_title("musicDetailHeaderRenderer");
+          }
+          std::function<void(const nlohmann::json&, int)> walk_ytm = [&](const nlohmann::json& node, int depth) {
+            if (depth > 22 || tracks.size() >= 300) return;
+            if (node.is_object()) {
+              if (node.contains("musicResponsiveListItemRenderer") && node["musicResponsiveListItemRenderer"].is_object()) {
+                const auto& m = node["musicResponsiveListItemRenderer"];
+                std::string vid;
+                if (m.contains("playlistItemData") && m["playlistItemData"].is_object()) vid = jstr(m["playlistItemData"], "videoId", "");
+                if (vid.empty()) {
+                  try { vid = m["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"].value("videoId", ""); } catch (...) {}
+                }
+                if (vid.size() == 11 && !seen.count(vid) && m.contains("flexColumns") && m["flexColumns"].is_array() && !m["flexColumns"].empty()) {
+                  std::string tTitle = trim_copy(runs_text(m["flexColumns"][0].value("musicResponsiveListItemFlexColumnRenderer", nlohmann::json::object()).value("text", nlohmann::json::object())));
+                  std::string tArt = "YouTube Music";
+                  if (m["flexColumns"].size() > 1) {
+                    std::string col1 = trim_copy(runs_text(m["flexColumns"][1].value("musicResponsiveListItemFlexColumnRenderer", nlohmann::json::object()).value("text", nlohmann::json::object())));
+                    auto dot = col1.find(" • ");
+                    std::string first_part = trim_copy(dot == std::string::npos ? col1 : col1.substr(0, dot));
+                    if (!first_part.empty()) tArt = first_part;
+                  }
+                  int dur = 0;
+                  if (m.contains("fixedColumns") && m["fixedColumns"].is_array() && !m["fixedColumns"].empty()) {
+                    dur = parse_duration_str(runs_text(m["fixedColumns"][0].value("musicResponsiveListItemFixedColumnRenderer", nlohmann::json::object()).value("text", nlohmann::json::object())));
+                  }
+                  std::string thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+                  try {
+                    const auto& ths = m["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"];
+                    if (ths.is_array() && !ths.empty()) {
+                      std::string tu = jstr(ths.back(), "url", "");
+                      if (!tu.empty()) thumb = tu;
+                    }
+                  } catch (...) {}
+                  if (!tTitle.empty()) {
+                    seen.insert(vid);
+                    tracks.push_back({{"id", "yt:" + vid}, {"title", tTitle}, {"artist", tArt}, {"album", ""}, {"artwork", thumb}, {"duration", dur}, {"source", "youtube"}});
+                  }
+                }
+              }
+              for (auto it = node.begin(); it != node.end(); ++it) walk_ytm(it.value(), depth + 1);
+            } else if (node.is_array()) {
+              for (const auto& el : node) walk_ytm(el, depth + 1);
+            }
+          };
+          walk_ytm(d, 0);
+          if (!tracks.empty()) return {{"name", "YT Music: " + plTitle}, {"tracks", tracks}};
+        } catch (...) {}
+      }
+    }
+
+    // 3b. Recursive WEB browse with continuation pages (resilient against pageHeaderRenderer)
+    {
+      std::string next_cont;
+      for (int page = 0; page < 3 && tracks.size() < 300; ++page) {
+        nlohmann::json payload = {
+          {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}}
+        };
+        if (page == 0) payload["browseId"] = browse_id;
+        else payload["continuation"] = next_cont;
+        next_cont.clear();
+
+        auto r = request("POST", "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", payload.dump(),
+                         {{"Content-Type", "application/json"}, {"Accept", "application/json"}}, 12000);
+        if (!r.ok() || r.body.empty()) break;
+        try {
+          auto d = nlohmann::json::parse(r.body);
+          if (page == 0) {
+            if (d.contains("metadata") && d["metadata"].contains("playlistMetadataRenderer")) {
+              std::string mt = trim_copy(jstr(d["metadata"]["playlistMetadataRenderer"], "title", ""));
+              if (!mt.empty()) plTitle = mt;
+            }
+            if (plTitle == "YouTube Playlist" && d.contains("header")) {
+              if (d["header"].contains("playlistHeaderRenderer")) {
+                std::string ht = trim_copy(runs_text(d["header"]["playlistHeaderRenderer"].value("title", nlohmann::json::object())));
+                if (!ht.empty()) plTitle = ht;
+              } else if (d["header"].contains("pageHeaderRenderer")) {
+                std::string pt = trim_copy(d["header"]["pageHeaderRenderer"].value("pageTitle", ""));
+                if (!pt.empty()) plTitle = pt;
+              }
             }
           }
-        }
-        if (!tracks.empty()) return {{"name", "YouTube: " + plTitle}, {"tracks", tracks}};
-      } catch (...) {}
+          std::function<void(const nlohmann::json&, int)> walk_web = [&](const nlohmann::json& node, int depth) {
+            if (depth > 22 || tracks.size() >= 300) return;
+            if (node.is_object()) {
+              if (node.contains("playlistVideoRenderer") && node["playlistVideoRenderer"].is_object()) {
+                const auto& pv = node["playlistVideoRenderer"];
+                std::string vid = jstr(pv, "videoId", "");
+                if (vid.size() == 11 && !seen.count(vid)) {
+                  std::string tTitle = trim_copy(runs_text(pv.value("title", nlohmann::json::object())));
+                  std::string tArt = clean_topic_artist(runs_text(pv.value("shortBylineText", nlohmann::json::object())));
+                  if (tArt.empty()) tArt = "YouTube";
+                  int dur = 0;
+                  try { dur = std::stoi(jstr(pv, "lengthSeconds", "0")); } catch (...) { dur = parse_duration_str(runs_text(pv.value("lengthText", nlohmann::json::object()))); }
+                  std::string thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+                  if (pv.contains("thumbnail") && pv["thumbnail"].contains("thumbnails") &&
+                      pv["thumbnail"]["thumbnails"].is_array() && !pv["thumbnail"]["thumbnails"].empty()) {
+                    std::string tu = jstr(pv["thumbnail"]["thumbnails"].back(), "url", "");
+                    if (!tu.empty()) thumb = tu;
+                  }
+                  if (!tTitle.empty() && tTitle != "[Private video]" && tTitle != "[Deleted video]") {
+                    seen.insert(vid);
+                    tracks.push_back({{"id", "yt:" + vid}, {"title", tTitle}, {"artist", tArt}, {"album", ""}, {"artwork", thumb}, {"duration", dur}, {"source", "youtube"}});
+                  }
+                }
+              }
+              if (next_cont.empty() && node.contains("continuationCommand") && node["continuationCommand"].is_object()) {
+                next_cont = jstr(node["continuationCommand"], "token", "");
+              }
+              for (auto it = node.begin(); it != node.end(); ++it) walk_web(it.value(), depth + 1);
+            } else if (node.is_array()) {
+              for (const auto& el : node) walk_web(el, depth + 1);
+            }
+          };
+          walk_web(d, 0);
+        } catch (...) { break; }
+        if (next_cont.empty()) break;
+      }
+      if (!tracks.empty()) return {{"name", "YouTube: " + plTitle}, {"tracks", tracks}};
     }
   }
 
   if (!ytdlp_path.empty()) {
-    std::string out = run_ytdlp(ytdlp_path, {L"--flat-playlist", L"--dump-single-json", utf8_to_wide(url)}, 40000);
+    std::string out = run_ytdlp(ytdlp_path, {L"--no-config", L"--no-exec", L"--flat-playlist", L"--dump-single-json", L"--", utf8_to_wide(url)}, 40000);
     if (!out.empty()) {
       auto d = nlohmann::json::parse(out);
-      std::string title = d.value("title", "YouTube Playlist");
+      std::string title = trim_copy(jstr(d, "title", "YouTube Playlist"));
       nlohmann::json tracks = nlohmann::json::array();
       if (d.contains("entries") && d["entries"].is_array()) {
         for (const auto& e : d["entries"]) {
-          std::string id = e.value("id", "");
-          std::string t = e.value("title", "");
-          if (id.empty() || t == "[Private video]" || t == "[Deleted video]") continue;
+          if (!e.is_object()) continue;
+          std::string id = jstr(e, "id", "");
+          std::string t = jstr(e, "title", "");
+          if (id.empty() || t.empty() || t == "[Private video]" || t == "[Deleted video]") continue;
+          std::string art = clean_topic_artist(jstr(e, "uploader", jstr(e, "channel", "YouTube")));
+          std::string thumb;
+          if (e.contains("thumbnails") && e["thumbnails"].is_array() && !e["thumbnails"].empty()) {
+            thumb = jstr(e["thumbnails"].back(), "url", "");
+          }
+          if (thumb.empty() && id.size() == 11) thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
           tracks.push_back({
               {"id", "yt:" + id},
               {"title", t},
-              {"artist", e.value("uploader", e.value("channel", "YouTube"))},
+              {"artist", art.empty() ? "YouTube" : art},
               {"album", ""},
-              {"artwork", (e.contains("thumbnails") && !e["thumbnails"].empty()) ? e["thumbnails"][0].value("url", "") : ""},
-              {"duration", e.value("duration", 0)},
+              {"artwork", thumb},
+              {"duration", static_cast<int>(std::round(jnum(e, "duration", 0.0)))},
               {"source", "youtube"}
           });
         }
@@ -883,6 +1480,110 @@ nlohmann::json HttpClient::import_playlist_from_url(const std::string& raw_url, 
   }
 
   throw std::runtime_error("No tracks found in playlist URL");
+}
+
+bool HttpClient::download_file(const std::string& url, const std::filesystem::path& dest_path, int timeout_ms) {
+  HINTERNET hSession = get_shared_session();
+  if (!hSession) return false;
+
+  auto parsed = parse_url(url);
+  if (!parsed.valid || !parsed.https) return false;
+
+  HINTERNET hConnect = WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0);
+  if (!hConnect) return false;
+
+  HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", parsed.path_and_query.c_str(), nullptr,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+  if (!hRequest) {
+    WinHttpCloseHandle(hConnect);
+    return false;
+  }
+
+  WinHttpSetTimeouts(hRequest, 12000, 15000, 15000, timeout_ms);
+  DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+  WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy));
+
+  std::error_code ec;
+  std::filesystem::create_directories(dest_path.parent_path(), ec);
+  std::filesystem::path tmp_path = dest_path;
+  tmp_path += L".part";
+
+  bool ok = false;
+  if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(hRequest, nullptr)) {
+    DWORD status = 0, status_sz = sizeof(status);
+    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_sz, WINHTTP_NO_HEADER_INDEX);
+    if (status == 200) {
+      std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+      if (ofs.good()) {
+        std::vector<char> buf(65536);
+        DWORD avail = 0;
+        uint64_t total_bytes = 0;
+        bool write_ok = true;
+        while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+          DWORD to_read = (std::min<DWORD>)(avail, static_cast<DWORD>(buf.size()));
+          DWORD got = 0;
+          if (!WinHttpReadData(hRequest, buf.data(), to_read, &got) || got == 0) break;
+          ofs.write(buf.data(), got);
+          if (!ofs.good()) { write_ok = false; break; }
+          total_bytes += got;
+          if (total_bytes > 80ULL * 1024ULL * 1024ULL) { write_ok = false; break; }
+        }
+        ofs.close();
+        if (write_ok && total_bytes > 100000) {
+          ok = (MoveFileExW(tmp_path.c_str(), dest_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0);
+        }
+      }
+    }
+  }
+
+  if (!ok) {
+    std::filesystem::remove(tmp_path, ec);
+  }
+  WinHttpCloseHandle(hRequest);
+  WinHttpCloseHandle(hConnect);
+  return ok;
+}
+
+nlohmann::json HttpClient::check_github_release(const std::string& current_version) {
+  auto r = request("GET", "https://api.github.com/repos/dasert45t15/MintPy/releases/latest", "",
+                   {{"Accept", "application/vnd.github+json"}, {"User-Agent", "MintPy-Updater"}}, 10000);
+  if (!r.ok() || r.body.empty()) {
+    return {{"ok", false}, {"error", "GitHub API unavailable"}};
+  }
+  try {
+    auto j = nlohmann::json::parse(r.body);
+    std::string tag = j.value("tag_name", "");
+    std::string clean_latest = (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) ? tag.substr(1) : tag;
+    std::string clean_curr = (!current_version.empty() && (current_version[0] == 'v' || current_version[0] == 'V'))
+                                 ? current_version.substr(1)
+                                 : current_version;
+
+    auto parse_ver = [](const std::string& v) {
+      std::vector<int> nums;
+      std::istringstream iss(v);
+      std::string part;
+      while (std::getline(iss, part, '.')) {
+        try { nums.push_back(std::stoi(part)); } catch (...) { nums.push_back(0); }
+      }
+      while (nums.size() < 3) nums.push_back(0);
+      return nums;
+    };
+    auto lv = parse_ver(clean_latest);
+    auto cv = parse_ver(clean_curr);
+    bool has_update = !clean_latest.empty() && (lv > cv);
+
+    return {
+        {"ok", true},
+        {"currentVersion", clean_curr},
+        {"latestVersion", clean_latest},
+        {"hasUpdate", has_update},
+        {"htmlUrl", j.value("html_url", "https://github.com/dasert45t15/MintPy/releases/latest")}
+    };
+  } catch (...) {
+    return {{"ok", false}, {"error", "Invalid release metadata"}};
+  }
 }
 
 }  // namespace mintpy

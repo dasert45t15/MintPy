@@ -9,7 +9,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify-and-build:
@@ -42,11 +42,28 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1
 
+      - name: Build NSIS Installer & Portable Archive
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
+
       - name: Upload Native Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MintPy-Native-Windows-x64
           path: |
             releases/MintPy-Native.exe
+            releases/MintPy-Setup.exe
+            releases/MintPy-Portable-*.zip
             releases/WebView2Loader.dll
           if-no-files-found: error
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            releases/MintPy-Setup.exe
+            releases/MintPy-Portable-*.zip
+            releases/MintPy-Native.exe
+            releases/WebView2Loader.dll

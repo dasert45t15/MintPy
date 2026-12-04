@@ -1,6 +1,5 @@
 // ============================================================================
-// MintPy Desktop UI Motion & Audio-Reactive FX Engine (60fps GPU Accelerated)
-// - Live WebAudio Radial Spectrum Halo around Home Vinyl
+// MintPy Desktop UI Motion Engine (60fps GPU Accelerated)
 // - Interactive 3D Card Tilt & Specular Light Sheen
 // - Tactile Pointer Ripples & Heart-Spark Particle Bursts
 // - Cinematic Theme Veil Crossfade & Directional View Transitions
@@ -9,7 +8,7 @@
   'use strict';
 
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    window.mintpyFX = { flashThemeVeil: () => {}, setViewDirection: () => {}, ensureVinylHalo: () => {} };
+    window.mintpyFX = { flashThemeVeil: () => {}, setViewDirection: () => {} };
     return;
   }
 
@@ -86,7 +85,6 @@
   document.addEventListener('click', (e) => {
     const fav = e.target.closest('.fav-btn');
     if (!fav) return;
-    // Trigger burst when newly favoriting (before or right as toggle runs)
     const rect = fav.getBoundingClientRect();
     spawnSparkBurst(rect.left + rect.width / 2, rect.top + rect.height / 2);
   }, true);
@@ -125,117 +123,9 @@
     }
   });
 
-  // --- 6. Live WebAudio Radial Spectrum Halo around Home Vinyl ---
-  let freqData = null;
-  const BARS = 52;
-  const smoothBins = new Float32Array(BARS);
-  let accentCache = '#a5202d';
-  let accentLastRead = 0;
-
-  function getAccentColor(now) {
-    if (now - accentLastRead > 800) {
-      accentLastRead = now;
-      const val = getComputedStyle(document.documentElement).getPropertyValue('--red').trim();
-      if (val) accentCache = val;
-    }
-    return accentCache;
-  }
-
-  function ensureVinylHalo() {
-    const vinyl = document.querySelector('.home-vinyl');
-    if (!vinyl) return null;
-    let canvas = vinyl.parentElement.querySelector('.mp-vinyl-halo-canvas');
-    if (!canvas) {
-      canvas = document.createElement('canvas');
-      canvas.className = 'mp-vinyl-halo-canvas';
-      canvas.width = 420;
-      canvas.height = 420;
-      canvas.setAttribute('aria-hidden', 'true');
-      vinyl.parentElement.insertBefore(canvas, vinyl);
-    }
-    return canvas;
-  }
-
-  function renderHaloLoop(now) {
-    requestAnimationFrame(renderHaloLoop);
-    if (document.hidden || document.body.classList.contains('mini-mode')) return;
-
-    const canvas = ensureVinylHalo();
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const player = window.mintpyPlayer;
-    const playing = !!(player && player.isPlaying && player.isPlaying());
-    const analyser = player && player.getAnalyser ? player.getAnalyser() : null;
-
-    if (playing && analyser) {
-      if (!freqData || freqData.length !== analyser.frequencyBinCount) {
-        freqData = new Uint8Array(analyser.frequencyBinCount);
-      }
-      analyser.getByteFrequencyData(freqData);
-      for (let i = 0; i < BARS; i++) {
-        const binIdx = Math.min(freqData.length - 1, Math.floor((i / BARS) * (freqData.length * 0.62)) + 1);
-        const norm = (freqData[binIdx] || 0) / 255;
-        smoothBins[i] += (norm - smoothBins[i]) * 0.28;
-      }
-    } else {
-      const idleWave = playing ? 0.22 : 0.03;
-      for (let i = 0; i < BARS; i++) {
-        const target = playing
-          ? idleWave + 0.16 * Math.sin(now * 0.005 + i * 0.45)
-          : 0.02 + 0.015 * Math.sin(now * 0.002 + i * 0.3);
-        smoothBins[i] += (target - smoothBins[i]) * 0.12;
-      }
-    }
-
-    const w = canvas.width;
-    const h = canvas.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const baseRadius = 148;
-    const accent = getAccentColor(now);
-
-    ctx.clearRect(0, 0, w, h);
-
-    // Subtle breathing aura ring
-    let avg = 0;
-    for (let i = 0; i < BARS; i++) avg += smoothBins[i];
-    avg /= BARS;
-
-    ctx.save();
-    ctx.strokeStyle = accent;
-    ctx.globalAlpha = playing ? (0.14 + avg * 0.32) : 0.06;
-    ctx.lineWidth = 2 + avg * 5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, baseRadius - 2 + avg * 8, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Radial rounded frequency bars
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 3.2;
-    const rotOffset = now * 0.00025;
-    for (let i = 0; i < BARS; i++) {
-      const val = smoothBins[i];
-      const len = 3 + val * 36;
-      const angle = (i / BARS) * Math.PI * 2 + rotOffset;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      ctx.globalAlpha = playing ? (0.24 + val * 0.68) : 0.12;
-      ctx.beginPath();
-      ctx.moveTo(cx + cos * baseRadius, cy + sin * baseRadius);
-      ctx.lineTo(cx + cos * (baseRadius + len), cy + sin * (baseRadius + len));
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  requestAnimationFrame(renderHaloLoop);
-
   window.mintpyFX = {
     flashThemeVeil,
     setViewDirection,
-    ensureVinylHalo,
     spawnSparkBurst
   };
 })();

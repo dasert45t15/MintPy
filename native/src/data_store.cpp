@@ -36,24 +36,25 @@ nlohmann::json default_data() {
 nlohmann::json DataStore::default_settings() {
   return {
       {"opacity", 1.0},
-      {"auraIntensity", 0.35},
-      {"compactMode", false},
       {"appearance", "system"},
       {"accentColor", "blue-purple"},
       {"customColor", ""},
-      {"cornerRadius", 30},
       {"keybinds", nlohmann::json::object()},
       {"style", "zen"},
-      {"pet", ""},
-      {"petSize", 96},
-      {"petPos", nullptr},
       {"volumeNormalize", false},
       {"eqBands", {{"low", 0}, {"mid", 0}, {"high", 0}}},
       {"crossfadeSeconds", 5},
-      {"setupCompleted", false},
       {"discordRpcEnabled", true},
       {"volume", 30},
-      {"smartQueueEnabled", true}
+      {"smartQueueEnabled", true},
+      {"language", "ru"},
+      {"eqPreset", "flat"},
+      {"eqBands10", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+      {"liveWallpaperEnabled", true},
+      {"customVideoWallpaper", ""},
+      {"customVideoName", ""},
+      {"activeWallpaperId", ""},
+      {"savedWallpapers", nlohmann::json::array()}
   };
 }
 
@@ -65,23 +66,41 @@ nlohmann::json DataStore::normalize_settings(const nlohmann::json& raw) {
     const auto& k = it.key();
     const auto& v = it.value();
     if (k == "opacity" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.05, 1.0);
-    else if (k == "auraIntensity" && v.is_number()) res[k] = std::clamp(v.get<double>(), 0.0, 1.0);
-    else if (k == "cornerRadius" && v.is_number()) res[k] = std::clamp(v.get<int>(), 0, 100);
-    else if (k == "petSize" && v.is_number()) res[k] = std::clamp(v.get<int>(), 40, 200);
     else if (k == "crossfadeSeconds" && v.is_number()) res[k] = std::clamp(v.get<int>(), 0, 12);
     else if (k == "volume" && v.is_number()) res[k] = std::clamp(v.get<int>(), 0, 100);
-    else if ((k == "compactMode" || k == "volumeNormalize" || k == "setupCompleted" || k == "discordRpcEnabled" || k == "smartQueueEnabled") && v.is_boolean()) res[k] = v;
+    else if ((k == "volumeNormalize" || k == "discordRpcEnabled" || k == "smartQueueEnabled" || k == "liveWallpaperEnabled") && v.is_boolean()) res[k] = v;
     else if (k == "appearance" && v.is_string() && is_valid_appearance(v.get<std::string>())) res[k] = v;
     else if (k == "style" && v.is_string() && is_valid_style(v.get<std::string>())) res[k] = v;
+    else if (k == "language" && v.is_string() && (v == "ru" || v == "en")) res[k] = v;
     else if (k == "eqBands" && v.is_object()) {
       res[k] = {
           {"low", std::clamp(v.value("low", 0), -12, 12)},
           {"mid", std::clamp(v.value("mid", 0), -12, 12)},
           {"high", std::clamp(v.value("high", 0), -12, 12)}
       };
-    } else if ((k == "accentColor" || k == "customColor" || k == "pet") && v.is_string()) {
-      res[k] = v;
-    } else if (k == "petPos" && (v.is_null() || v.is_object())) {
+    } else if (k == "eqBands10" && v.is_array() && v.size() == 10) {
+      nlohmann::json arr = nlohmann::json::array();
+      for (size_t i = 0; i < 10; ++i) {
+        double val = v[i].is_number() ? v[i].get<double>() : 0.0;
+        arr.push_back(std::clamp(val, -12.0, 12.0));
+      }
+      res[k] = std::move(arr);
+    } else if (k == "savedWallpapers" && v.is_array()) {
+      nlohmann::json arr = nlohmann::json::array();
+      for (const auto& item : v) {
+        if (!item.is_object() || arr.size() >= 60) continue;
+        std::string id = item.value("id", "");
+        std::string path = item.value("path", "");
+        std::string name = item.value("name", "");
+        std::string kind = item.value("kind", "video");
+        std::string thumb = item.value("thumb", "");
+        if (id.empty() || path.empty() || thumb.size() > 250000) continue;
+        if (kind != "video" && kind != "image") kind = "video";
+        arr.push_back({{"id", id}, {"name", name}, {"path", path}, {"kind", kind}, {"thumb", thumb}});
+      }
+      res[k] = std::move(arr);
+    } else if ((k == "accentColor" || k == "customColor" || k == "eqPreset" ||
+                k == "customVideoWallpaper" || k == "customVideoName" || k == "activeWallpaperId") && v.is_string()) {
       res[k] = v;
     } else if (k == "keybinds" && v.is_object()) {
       res[k] = v;
@@ -204,19 +223,6 @@ void DataStore::save_settings(const nlohmann::json& raw_settings) {
   std::lock_guard lk(mutex_);
   data_["settings"] = normalize_settings(raw_settings);
   mark_dirty();
-}
-
-nlohmann::json DataStore::complete_setup(const nlohmann::json& options) {
-  std::lock_guard lk(mutex_);
-  auto cur = data_["settings"];
-  cur["setupCompleted"] = true;
-  if (options.is_object()) {
-    if (options.contains("style") && options["style"].is_string()) cur["style"] = options["style"];
-    if (options.contains("theme") && options["theme"].is_string()) cur["appearance"] = options["theme"];
-  }
-  data_["settings"] = normalize_settings(cur);
-  mark_dirty();
-  return data_["settings"];
 }
 
 nlohmann::json DataStore::get_library() {

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const U = require('../shared/utils.js');
+const EQ = require('../shared/eq.js');
 
 test('esc() escapes HTML special characters safely', () => {
   assert.equal(U.esc('<script>"hi" & \'bye\'</script>'), '&lt;script&gt;&quot;hi&quot; &amp; &#39;bye&#39;&lt;/script&gt;');
@@ -115,4 +116,106 @@ test('parseInnertubeSearch() extracts deduplicated tracks cleanly', () => {
     duration: 150,
     source: 'youtube'
   });
+});
+
+test('isLikelyMusicTrack() filters out shop videos, vlogs, podcasts, and shorts while keeping songs', () => {
+  assert.equal(U.isLikelyMusicTrack({ title: 'Nujabes - Feather', artist: 'Nujabes', duration: 175 }), true);
+  assert.equal(U.isLikelyMusicTrack({ title: 'Jujutsu Kaisen Opening - SPECIALZ', artist: 'King Gnu', duration: 239 }), true);
+  assert.equal(U.isLikelyMusicTrack({ title: 'Обзор магазина электроники и распаковка покупок', artist: 'TechVlog', duration: 640 }), false);
+  assert.equal(U.isLikelyMusicTrack({ title: 'Подкаст #12 — интервью о бизнесе', artist: 'TalkShow', duration: 2400 }), false);
+  assert.equal(U.isLikelyMusicTrack({ title: 'Funny #shorts meme', artist: 'Clips', duration: 18 }), false);
+  assert.equal(U.isLikelyMusicTrack({ title: '2 Hour Chillhop Mix', artist: 'Chillhop', duration: 7200 }, { allowLong: false }), false);
+  assert.equal(U.isLikelyMusicTrack({ title: '2 Hour Chillhop Mix', artist: 'Chillhop', duration: 7200 }, { allowLong: true }), true);
+});
+
+test('parseWatchNextRelated() strictly requires YouTube MUSIC badge on lockupViewModel items', () => {
+  const mockNext = {
+    contents: {
+      twoColumnWatchNextResults: {
+        secondaryResults: {
+          secondaryResults: {
+            results: [
+              {
+                lockupViewModel: {
+                  contentId: 'mus12345678',
+                  metadata: {
+                    lockupMetadataViewModel: {
+                      title: { content: 'King Gnu - SPECIALZ' },
+                      metadata: {
+                        contentMetadataViewModel: {
+                          metadataRows: [{ metadataParts: [{ text: { content: 'King Gnu' } }] }]
+                        }
+                      }
+                    }
+                  },
+                  contentImage: {
+                    thumbnailViewModel: {
+                      image: { sources: [{ url: 'https://i.ytimg.com/vi/mus12345678/hqdefault.jpg' }] },
+                      overlays: [
+                        {
+                          thumbnailBottomOverlayViewModel: {
+                            badges: [
+                              {
+                                thumbnailBadgeViewModel: {
+                                  text: '3:59',
+                                  icon: { sources: [{ clientResource: { imageName: 'MUSIC' } }] }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                lockupViewModel: {
+                  contentId: 'vlg99999999',
+                  metadata: {
+                    lockupMetadataViewModel: {
+                      title: { content: 'I Built A Giant Store!' },
+                      metadata: {
+                        contentMetadataViewModel: {
+                          metadataRows: [{ metadataParts: [{ text: { content: 'Random Vlogger' } }] }]
+                        }
+                      }
+                    }
+                  },
+                  contentImage: {
+                    thumbnailViewModel: {
+                      image: { sources: [{ url: 'https://i.ytimg.com/vi/vlg99999999/hqdefault.jpg' }] },
+                      overlays: [
+                        {
+                          thumbnailBottomOverlayViewModel: {
+                            badges: [{ thumbnailBadgeViewModel: { text: '12:10' } }]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+
+  const related = U.parseWatchNextRelated(mockNext);
+  assert.equal(related.length, 1);
+  assert.equal(related[0].id, 'yt:mus12345678');
+  assert.equal(related[0].duration, 239);
+});
+
+test('MintPyEQ provides 10-band graphic EQ presets and migrates legacy 3-band settings', () => {
+  assert.equal(EQ.BANDS.length, 10);
+  assert.equal(EQ.BANDS[0].freq, 32);
+  assert.equal(EQ.BANDS[9].freq, 16000);
+  assert.equal(EQ.PRESETS.bass.gains.length, 10);
+  const migrated = EQ.normalizeBands10({ eqBands: { low: 6, mid: 0, high: -4 } });
+  assert.equal(migrated.length, 10);
+  assert.equal(migrated[0], 6);
+  assert.equal(migrated[9], -4);
 });

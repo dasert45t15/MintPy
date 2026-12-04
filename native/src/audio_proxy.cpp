@@ -39,11 +39,27 @@ bool send_all(SOCKET s, const char* data, size_t len) {
   return true;
 }
 
+bool constant_time_eq(const std::string& a, const std::string& b) {
+  if (a.size() != b.size() || a.empty()) return false;
+  unsigned char diff = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+  }
+  return diff == 0;
+}
+
 std::string mime_for_ext(const std::filesystem::path& p) {
   std::string ext = to_lower_ascii(wide_to_utf8(p.extension().wstring()));
   if (ext == ".flac") return "audio/flac";
   if (ext == ".ogg") return "audio/ogg";
-  if (ext == ".m4a" || ext == ".mp4") return "audio/mp4";
+  if (ext == ".mp4") return "video/mp4";
+  if (ext == ".webm") return "video/webm";
+  if (ext == ".mov") return "video/quicktime";
+  if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+  if (ext == ".png") return "image/png";
+  if (ext == ".webp") return "image/webp";
+  if (ext == ".gif") return "image/gif";
+  if (ext == ".m4a") return "audio/mp4";
   if (ext == ".wav") return "audio/wav";
   if (ext == ".aac") return "audio/aac";
   return "audio/mpeg";
@@ -62,8 +78,8 @@ std::map<std::string, std::string> parse_query_params(const std::string& qs) {
 }
 
 std::string common_cors_headers() {
-  return "Access-Control-Allow-Origin: *\r\n"
-         "Access-Control-Allow-Private-Network: true\r\n"
+  return "Access-Control-Allow-Origin: https://mintpy.local\r\n"
+         "Vary: Origin\r\n"
          "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
          "Access-Control-Allow-Headers: Range, Content-Type\r\n"
          "Access-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range\r\n";
@@ -81,8 +97,12 @@ void send_error(SOCKET s, int code, const std::string& msg) {
 
 }  // namespace
 
-AudioProxy::AudioProxy(std::unordered_set<std::wstring>& allowed_files, std::mutex& allowed_mutex, std::wstring ytdlp_path)
-    : allowed_files_(allowed_files), allowed_mutex_(allowed_mutex), ytdlp_path_(std::move(ytdlp_path)) {
+AudioProxy::AudioProxy(std::unordered_set<std::wstring>& allowed_files, std::mutex& allowed_mutex,
+                       std::wstring ytdlp_path, std::filesystem::path cache_dir)
+    : allowed_files_(allowed_files),
+      allowed_mutex_(allowed_mutex),
+      ytdlp_path_(std::move(ytdlp_path)),
+      cache_dir_(std::move(cache_dir)) {
   token_ = generate_hex_token(24);
 }
 
@@ -135,19 +155,115 @@ void AudioProxy::stop() {
   WSACleanup();
 }
 
+void AudioProxy::set_ytdlp_path(std::wstring path) {
+  std::lock_guard lk(ytdlp_mutex_);
+  ytdlp_path_ = std::move(path);
+}
+
+std::wstring AudioProxy::get_ytdlp_path() const {
+  std::lock_guard lk(ytdlp_mutex_);
+  return ytdlp_path_;
+}
+
 void AudioProxy::accept_loop() {
+  constexpr int kMaxConcurrentClients = 32;
   SOCKET lsock = static_cast<SOCKET>(listen_sock_);
   while (running_.load()) {
     SOCKET csock = accept(lsock, nullptr, nullptr);
     if (csock == INVALID_SOCKET) break;
-    std::thread(&AudioProxy::handle_client, this, static_cast<uintptr_t>(csock)).detach();
+    if (active_clients_.load() >= kMaxConcurrentClients) {
+      closesocket(csock);
+      continue;
+    }
+    active_clients_.fetch_add(1);
+    std::thread([this, csock]() {
+      struct ClientGuard {
+        std::atomic<int>& cnt;
+        ~ClientGuard() { cnt.fetch_sub(1); }
+      } guard{active_clients_};
+      handle_client(static_cast<uintptr_t>(csock));
+    }).detach();
   }
+}
+
+bool AudioProxy::serve_disk_file(uintptr_t client_sock, const std::string& method,
+                                 const std::map<std::string, std::string>& headers,
+                                 const std::filesystem::path& resolved) {
+  SOCKET s = static_cast<SOCKET>(client_sock);
+  std::error_code ec;
+  if (!std::filesystem::exists(resolved, ec)) {
+    send_error(s, 404, "Not found");
+    closesocket(s);
+    return false;
+  }
+  uint64_t total = std::filesystem::file_size(resolved, ec);
+  std::ifstream ifs(resolved, std::ios::binary);
+  if (!ifs.good()) {
+    send_error(s, 404, "Not found");
+    closesocket(s);
+    return false;
+  }
+
+  std::string ctype = mime_for_ext(resolved);
+  uint64_t start = 0, end = total > 0 ? total - 1 : 0;
+  bool has_range = false;
+  auto rit = headers.find("range");
+  if (rit != headers.end() && rit->second.rfind("bytes=", 0) == 0 && total > 0) {
+    std::string r = rit->second.substr(6);
+    auto dash = r.find('-');
+    if (dash != std::string::npos) {
+      std::string s1 = trim_copy(r.substr(0, dash));
+      std::string s2 = trim_copy(r.substr(dash + 1));
+      try {
+        if (!s1.empty()) start = std::stoull(s1);
+        if (!s2.empty()) end = std::stoull(s2);
+        has_range = true;
+      } catch (...) {}
+    }
+  }
+  if (start >= total && total > 0) {
+    send_error(s, 416, "Range Not Satisfiable");
+    closesocket(s);
+    return false;
+  }
+  if (end >= total && total > 0) end = total - 1;
+  uint64_t content_len = (total > 0 && end >= start) ? (end - start + 1) : 0;
+
+  std::ostringstream hdr;
+  hdr << (has_range ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n")
+      << common_cors_headers()
+      << "Content-Type: " << ctype << "\r\n"
+      << "Accept-Ranges: bytes\r\n"
+      << "Content-Length: " << content_len << "\r\n";
+  if (has_range) {
+    hdr << "Content-Range: bytes " << start << "-" << end << "/" << total << "\r\n";
+  }
+  hdr << "Connection: close\r\n\r\n";
+  auto hstr = hdr.str();
+  if (!send_all(s, hstr.data(), hstr.size())) { closesocket(s); return false; }
+
+  if (method != "HEAD" && content_len > 0) {
+    ifs.seekg(static_cast<std::streamoff>(start), std::ios::beg);
+    std::vector<char> chunk(65536);
+    uint64_t remaining = content_len;
+    while (remaining > 0 && ifs.good()) {
+      std::streamsize to_read = static_cast<std::streamsize>((std::min<uint64_t>)(remaining, chunk.size()));
+      ifs.read(chunk.data(), to_read);
+      std::streamsize got = ifs.gcount();
+      if (got <= 0) break;
+      if (!send_all(s, chunk.data(), static_cast<size_t>(got))) break;
+      remaining -= static_cast<uint64_t>(got);
+    }
+  }
+  closesocket(s);
+  return true;
 }
 
 void AudioProxy::handle_client(uintptr_t client_sock) {
   SOCKET s = static_cast<SOCKET>(client_sock);
-  DWORD rcv_to = 15000;
-  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcv_to), sizeof(rcv_to));
+  DWORD io_timeout_ms = 15000;
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&io_timeout_ms), sizeof(io_timeout_ms));
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&io_timeout_ms), sizeof(io_timeout_ms));
 
   std::string raw_req;
   char buf[4096];
@@ -186,7 +302,7 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
     qs = target.substr(qpos + 1);
   }
   auto params = parse_query_params(qs);
-  if (params["t"] != token_) {
+  if (!constant_time_eq(params["t"], token_)) {
     send_error(s, 403, "Forbidden");
     closesocket(s);
     return;
@@ -207,73 +323,32 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
       closesocket(s);
       return;
     }
-    uint64_t total = std::filesystem::file_size(resolved, ec);
-    std::ifstream ifs(resolved, std::ios::binary);
-    if (!ifs.good()) { send_error(s, 404, "Not found"); closesocket(s); return; }
-
-    std::string ctype = mime_for_ext(resolved);
-    uint64_t start = 0, end = total > 0 ? total - 1 : 0;
-    bool has_range = false;
-    auto rit = headers.find("range");
-    if (rit != headers.end() && rit->second.rfind("bytes=", 0) == 0 && total > 0) {
-      std::string r = rit->second.substr(6);
-      auto dash = r.find('-');
-      if (dash != std::string::npos) {
-        std::string s1 = trim_copy(r.substr(0, dash));
-        std::string s2 = trim_copy(r.substr(dash + 1));
-        try {
-          if (!s1.empty()) start = std::stoull(s1);
-          if (!s2.empty()) end = std::stoull(s2);
-          has_range = true;
-        } catch (...) {}
-      }
-    }
-    if (start >= total && total > 0) {
-      send_error(s, 416, "Range Not Satisfiable");
-      closesocket(s);
-      return;
-    }
-    if (end >= total && total > 0) end = total - 1;
-    uint64_t content_len = (total > 0 && end >= start) ? (end - start + 1) : 0;
-
-    std::ostringstream hdr;
-    hdr << (has_range ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n")
-        << common_cors_headers()
-        << "Content-Type: " << ctype << "\r\n"
-        << "Accept-Ranges: bytes\r\n"
-        << "Content-Length: " << content_len << "\r\n";
-    if (has_range) {
-      hdr << "Content-Range: bytes " << start << "-" << end << "/" << total << "\r\n";
-    }
-    hdr << "Connection: close\r\n\r\n";
-    auto hstr = hdr.str();
-    if (!send_all(s, hstr.data(), hstr.size())) { closesocket(s); return; }
-
-    if (method != "HEAD" && content_len > 0) {
-      ifs.seekg(static_cast<std::streamoff>(start), std::ios::beg);
-      std::vector<char> chunk(65536);
-      uint64_t remaining = content_len;
-      while (remaining > 0 && ifs.good()) {
-        std::streamsize to_read = static_cast<std::streamsize>((std::min<uint64_t>)(remaining, chunk.size()));
-        ifs.read(chunk.data(), to_read);
-        std::streamsize got = ifs.gcount();
-        if (got <= 0) break;
-        if (!send_all(s, chunk.data(), static_cast<size_t>(got))) break;
-        remaining -= static_cast<uint64_t>(got);
-      }
-    }
-    closesocket(s);
+    serve_disk_file(client_sock, method, headers, resolved);
     return;
   }
 
   if (pathname == "/youtube") {
     std::string vid = params["v"];
     static const std::regex id_re(R"(^[A-Za-z0-9_-]{6,20}$)");
-    bool is_search = (vid.rfind("ytsearch:", 0) == 0);
+    bool is_search = (vid.rfind("ytsearch:", 0) == 0 && vid.size() > 9 && vid.size() <= 200);
+    if (is_search) {
+      for (unsigned char ch : vid) {
+        if (ch < 0x20 || ch == '"' || ch == '`' || ch == '|') { is_search = false; break; }
+      }
+    }
     if (vid.empty() || (!is_search && !std::regex_match(vid, id_re))) {
       send_error(s, 400, "Invalid video id");
       closesocket(s);
       return;
+    }
+
+    if (!cache_dir_.empty() && vid.size() == 11 && !is_search) {
+      std::error_code cec;
+      std::filesystem::path cached = cache_dir_ / utf8_to_wide(vid + ".m4a");
+      if (std::filesystem::is_regular_file(cached, cec) && std::filesystem::file_size(cached, cec) > 1024) {
+        serve_disk_file(client_sock, method, headers, cached);
+        return;
+      }
     }
 
     std::string range_hdr;
@@ -283,10 +358,11 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
     bool sent_headers = false;
     bool ok = false;
     int last_status = 0;
+    const std::wstring ytdlp_exe = get_ytdlp_path();
 
     for (int attempt = 0; attempt < 2; ++attempt) {
       if (attempt > 0) HttpClient::invalidate_youtube_stream(vid);
-      ResolvedStream rs = HttpClient::resolve_youtube_stream(vid, ytdlp_path_);
+      ResolvedStream rs = HttpClient::resolve_youtube_stream(vid, ytdlp_exe);
       if (!rs.ok()) {
         if (attempt == 0) continue;
         send_error(s, 502, "No stream URL resolved");

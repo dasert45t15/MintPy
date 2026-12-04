@@ -26,6 +26,8 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $Sources = @(
   (Join-Path $NativeDir "src\main.cpp"),
+  (Join-Path $NativeDir "src\mini_island.cpp"),
+  (Join-Path $NativeDir "src\lan_sync.cpp"),
   (Join-Path $NativeDir "src\http_client.cpp"),
   (Join-Path $NativeDir "src\tag_scanner.cpp"),
   (Join-Path $NativeDir "src\audio_proxy.cpp"),
@@ -76,7 +78,8 @@ $Args = @(
   "-luuid",
   "-ldwmapi",
   "-luser32",
-  "-lgdi32"
+  "-lgdi32",
+  "-ladvapi32"
 )
 
 Write-Host "Compiling MintPy-Native.exe with $Gpp..."

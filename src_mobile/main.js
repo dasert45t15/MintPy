@@ -46,8 +46,25 @@
     eqBands: { low: 0, mid: 0, high: 0 },
     crossfadeSeconds: 5,
     dynamicArtBg: false,
+    liveWallpaperEnabled: true,
+    customVideoName: '',
+    savedWallpapers: [],
+    activeWallpaperId: '',
     playbackSpeed: 1.0
   };
+
+  function ensureMobileWallpapersMigrated() {
+    if (!Array.isArray(settings.savedWallpapers)) settings.savedWallpapers = [];
+    if (settings.customVideoName && !settings.savedWallpapers.some((w) => w && w.id === 'legacy_video')) {
+      settings.savedWallpapers.unshift({
+        id: 'legacy_video',
+        name: settings.customVideoName,
+        kind: 'video',
+        thumb: ''
+      });
+      if (!settings.activeWallpaperId) settings.activeWallpaperId = 'legacy_video';
+    }
+  }
 
   const THEME_LIST = MobileThemes.THEME_LIST || [
     { id: 'zen', name: 'Zen', emoji: '🎋' }
@@ -65,6 +82,63 @@
     } else {
       el.classList.remove('active');
     }
+  }
+
+  async function syncMobileWallpaperVideo() {
+    ensureMobileWallpapersMigrated();
+    const enabled = settings.liveWallpaperEnabled !== false;
+    const list = Array.isArray(settings.savedWallpapers) ? settings.savedWallpapers : [];
+    const activeWp = settings.activeWallpaperId ? list.find((w) => w && w.id === settings.activeWallpaperId) : null;
+    let url = '';
+    let kind = activeWp?.kind || 'video';
+    if (activeWp && bridge.getSavedWallpaperUrl) {
+      try { url = (await bridge.getSavedWallpaperUrl(activeWp.id)) || ''; } catch (_) {}
+      if (!url) {
+        settings.savedWallpapers = list.filter((w) => w && w.id !== activeWp.id);
+        settings.activeWallpaperId = '';
+        settings.customVideoName = '';
+      }
+    }
+    if (document.body) {
+      document.body.classList.toggle('custom-video-bg', Boolean(enabled && url));
+      document.body.classList.toggle('static-wallpaper-bg', !enabled);
+    }
+    window.mintpyWallpaperVideo?.setEnabled?.(enabled);
+    if (window.mintpyWallpaperVideo?.setCustomMedia) {
+      window.mintpyWallpaperVideo.setCustomMedia(url, kind);
+    } else {
+      window.mintpyWallpaperVideo?.setCustomUrl?.(url);
+    }
+    if (url && activeWp && !activeWp.thumb && window.mintpyWallpaperVideo?.generateThumbnail) {
+      try {
+        const thumb = await window.mintpyWallpaperVideo.generateThumbnail(url, kind);
+        if (thumb) {
+          activeWp.thumb = thumb;
+          bridge.saveSettings(settings);
+        }
+      } catch (_) {}
+    }
+  }
+
+  async function hydrateMobileWallpaperThumbs() {
+    const list = Array.isArray(settings.savedWallpapers) ? settings.savedWallpapers : [];
+    if (!window.mintpyWallpaperVideo?.generateThumbnail || !bridge.getSavedWallpaperUrl) return;
+    let changed = false;
+    for (const w of list) {
+      if (!w || w.thumb) continue;
+      try {
+        const url = await bridge.getSavedWallpaperUrl(w.id);
+        if (!url) continue;
+        const thumb = await window.mintpyWallpaperVideo.generateThumbnail(url, w.kind || 'video');
+        if (thumb) {
+          w.thumb = thumb;
+          changed = true;
+          const img = document.querySelector(`.m-wp-card[data-wpid="${CSS.escape(w.id)}"] img`);
+          if (img) img.src = thumb;
+        }
+      } catch (_) {}
+    }
+    if (changed) bridge.saveSettings(settings);
   }
 
   function syncNativeEq() {
@@ -278,40 +352,42 @@
         bridge.getFavorites ? bridge.getFavorites().catch(() => []) : Promise.resolve([])
       ]);
 
-      const artistCounts = new Map();
-      const bumpArtist = (artist, weight = 1) => {
-        if (!artist || typeof artist !== 'string') return;
-        const clean = artist.split(',')[0].trim();
-        if (!clean) return;
-        artistCounts.set(clean, (artistCounts.get(clean) || 0) + weight);
+      const extractVid = (t) => {
+        const raw = String(t?.id || '');
+        if (!raw.startsWith('yt:') || raw.startsWith('yt:ytsearch:')) return '';
+        const v = raw.slice(3).trim();
+        return /^[A-Za-z0-9_-]{11}$/.test(v) ? v : '';
       };
-
-      (favoritesList || []).slice(0, 15).forEach((t) => bumpArtist(t?.artist, 2));
-      (historyList || []).slice(0, 20).forEach((t) => bumpArtist(t?.artist, 1));
-      bumpArtist(currentTrack.artist, 3);
-
-      let seedArtist = currentTrack.artist || '';
-      let maxWeight = -1;
-      for (const [artist, weight] of artistCounts.entries()) {
-        if (weight > maxWeight) {
-          maxWeight = weight;
-          seedArtist = artist;
-        }
-      }
-
-      if (!seedArtist || !bridge.searchTracks) return;
-
-      const results = await bridge.searchTracks(`${seedArtist} mix`);
-      if (!Array.isArray(results) || results.length === 0) return;
 
       const existingKeys = new Set(queue.map(getTrackKey));
       const additions = [];
-      for (const item of results) {
-        const key = getTrackKey(item);
-        if (key && !existingKeys.has(key)) {
+      const tryCollect = (items) => {
+        if (!Array.isArray(items)) return;
+        for (const item of items) {
+          const key = getTrackKey(item);
+          if (!key || existingKeys.has(key)) continue;
+          if (window.MintPyUtils?.isLikelyMusicTrack && !window.MintPyUtils.isLikelyMusicTrack(item)) continue;
           existingKeys.add(key);
           additions.push(item);
           if (additions.length >= 3) break;
+        }
+      };
+
+      const seedVid = extractVid(currentTrack)
+        || (favoritesList || []).map(extractVid).find(Boolean)
+        || (historyList || []).map(extractVid).find(Boolean)
+        || '';
+
+      if (seedVid && typeof bridge.getRelatedTracks === 'function') {
+        const related = await bridge.getRelatedTracks(seedVid).catch(() => []);
+        tryCollect(related);
+      }
+
+      if (additions.length === 0 && bridge.searchTracks) {
+        const seedArtist = String(currentTrack.artist || (favoritesList?.[0]?.artist) || '').split(',')[0].trim();
+        if (seedArtist) {
+          const results = await bridge.searchTracks(seedArtist);
+          tryCollect(results);
         }
       }
 
@@ -319,7 +395,7 @@
         queue.push(...additions);
         bridge.savePlaybackState({ queue, currentIndex });
         if (typeof updateGlobalUI === 'function') updateGlobalUI();
-        showToast('✨ Добавили треки по вашему вкусу в конец очереди', 'info');
+        showToast('✨ Добавили похожие треки в очередь', 'info');
       }
     } catch (e) {
       console.warn('Auto-queue failed:', e);
@@ -1001,7 +1077,10 @@
         <!-- Secondary Actions -->
         <div class="home-sub-actions">
           <button class="home-sub-btn" id="homeFavBtn">
-            ${icon('heart-o')} <span>В избранное</span>
+            ${icon('heart-o')} <span>Любимое</span>
+          </button>
+          <button class="home-sub-btn" id="homeOfflineBtn">
+            ${bridge.isTrackOfflineSync?.(currentTrack?.id) ? icon('check') : icon('download')} <span>Офлайн</span>
           </button>
           <button class="home-sub-btn" id="homeAddToPlBtn">
             ${icon('add-to-list')} <span>В плейлист</span>
@@ -1101,6 +1180,36 @@
     const lyrBtn = $('#homeLyricsBtn');
     if (lyrBtn) {
       lyrBtn.onclick = () => window.mintpyLyrics && window.mintpyLyrics.toggle();
+    }
+
+    const offBtn = $('#homeOfflineBtn');
+    if (offBtn) {
+      offBtn.onclick = async () => {
+        if (!currentTrack) return;
+        if (currentTrack.source === 'local') {
+          showToast('Локальный трек уже хранится на телефоне', 'info');
+          return;
+        }
+        if (bridge.isTrackOfflineSync?.(currentTrack.id)) {
+          if (window.confirm('Удалить трек из офлайн-памяти?')) {
+            await bridge.removeOfflineTrack(currentTrack.id);
+            offBtn.innerHTML = `${icon('download')} <span>Офлайн</span>`;
+            showToast('Удалено из офлайн-кэша', 'info');
+          }
+          return;
+        }
+        offBtn.disabled = true;
+        showToast('⬇ Скачиваем трек для офлайн-прослушивания...', 'info');
+        try {
+          await bridge.downloadTrackOffline(currentTrack);
+          offBtn.innerHTML = `${icon('check')} <span>Офлайн</span>`;
+          showToast('✓ Трек сохранён офлайн!', 'success');
+        } catch (err) {
+          showToast(err.message || 'Ошибка скачивания', 'error');
+        } finally {
+          offBtn.disabled = false;
+        }
+      };
     }
 
     const seekBar = $('#homeSeekBar');
@@ -1283,20 +1392,24 @@
   }
 
   function renderTrackRows(container, tracks) {
-    container.innerHTML = tracks.map((t, idx) => `
+    container.innerHTML = tracks.map((t, idx) => {
+      const isLocal = t.source === 'local';
+      const isOff = !isLocal && Boolean(bridge.isTrackOfflineSync?.(t.id));
+      return `
       <div class="track-row ${currentTrack?.id === t.id ? 'active' : ''}" data-idx="${idx}" data-track-id="${esc(t.id)}" style="--row-i:${Math.min(idx, 12)}">
         <img class="track-thumb" loading="lazy" decoding="async" src="${safeArtwork(t.artwork)}" alt="">
         <div class="track-info">
           <span class="track-ttl">${esc(t.title)}</span>
-          <span class="track-art">${esc(t.artist)}</span>
+          <span class="track-art">${esc(t.artist)}${isOff ? '<span class="offline-pill">ОФЛАЙН</span>' : ''}</span>
         </div>
         <span class="m-eq-bars ${isPlaying ? '' : 'paused'}" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="track-dur">${fmtTime(t.duration)}</span>
+        ${!isLocal ? `<button class="track-action-btn offline-btn ${isOff ? 'offline-saved' : ''}" data-id="${esc(t.id)}" title="Офлайн">${icon(isOff ? 'check' : 'download')}</button>` : ''}
         <button class="track-action-btn fav-btn" data-id="${esc(t.id)}" title="Любимое">
           ${icon('heart-o')}
         </button>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
 
     // Update favorite heart icons
     bridge.getFavorites().then(favs => {
@@ -1310,6 +1423,42 @@
     });
 
     container.onclick = async (e) => {
+      const offBtn = e.target.closest('.offline-btn');
+      if (offBtn) {
+        e.stopPropagation();
+        const row = offBtn.closest('.track-row');
+        const idx = parseInt(row.dataset.idx, 10);
+        const t = tracks[idx];
+        if (!t) return;
+        if (offBtn.classList.contains('offline-saved')) {
+          if (window.confirm('Удалить трек из офлайн-кэша?')) {
+            await bridge.removeOfflineTrack(t.id);
+            offBtn.classList.remove('offline-saved');
+            offBtn.innerHTML = icon('download');
+            row.querySelector('.offline-pill')?.remove();
+            showToast('Удалено из офлайн-кэша', 'info');
+          }
+          return;
+        }
+        offBtn.disabled = true;
+        showToast(`⬇ Скачиваем: ${t.title}`, 'info');
+        try {
+          await bridge.downloadTrackOffline(t);
+          offBtn.classList.add('offline-saved');
+          offBtn.innerHTML = icon('check');
+          const artSpan = row.querySelector('.track-art');
+          if (artSpan && !artSpan.querySelector('.offline-pill')) {
+            artSpan.insertAdjacentHTML('beforeend', '<span class="offline-pill">ОФЛАЙН</span>');
+          }
+          showToast('✓ Доступно без интернета', 'success');
+        } catch (err) {
+          showToast(err.message || 'Не удалось скачать', 'error');
+        } finally {
+          offBtn.disabled = false;
+        }
+        return;
+      }
+
       const favBtn = e.target.closest('.fav-btn');
       if (favBtn) {
         e.stopPropagation();
@@ -1338,45 +1487,84 @@
     };
   }
 
-  // ==================== FAVORITES & HISTORY VIEW RENDERER ====================
+  // ==================== FAVORITES, OFFLINE/DEVICE & HISTORY VIEW ====================
   async function renderFavorites(container, initialTab = 'favorites') {
     let currentTab = initialTab;
-    const favs = await bridge.getFavorites();
-    const history = await bridge.getHistory();
+    const [favs, history, offlineList, libObj] = await Promise.all([
+      bridge.getFavorites(),
+      bridge.getHistory(),
+      bridge.getOfflineTracks ? bridge.getOfflineTracks() : Promise.resolve([]),
+      bridge.getLibrary ? bridge.getLibrary() : Promise.resolve({ tracks: [] })
+    ]);
+    let localAndOffline = [...(offlineList || []), ...((libObj && libObj.tracks) || [])];
 
     function renderTab(isInitial = false) {
-      const isFav = currentTab === 'favorites';
-      const count = isFav ? favs.length : history.length;
+      const activeTracks = currentTab === 'favorites'
+        ? favs
+        : (currentTab === 'offline' ? localAndOffline : history);
+      const count = activeTracks.length;
+      const heading = currentTab === 'favorites'
+        ? 'Любимые треки'
+        : (currentTab === 'offline' ? 'Офлайн и Память телефона' : 'История прослушивания');
+
       container.innerHTML = `
         <div class="search-container${isInitial ? ' view-enter' : ''}">
           <div class="sub-nav-segment">
-            <button class="sub-nav-btn ${isFav ? 'active' : ''}" id="tabFavsBtn">
+            <button class="sub-nav-btn ${currentTab === 'favorites' ? 'active' : ''}" id="tabFavsBtn">
               ${icon('heart')} <span>Любимое (${favs.length})</span>
             </button>
-            <button class="sub-nav-btn ${!isFav ? 'active' : ''}" id="tabHistBtn">
-              ${icon('history')} <span>История (${history.length})</span>
+            <button class="sub-nav-btn ${currentTab === 'offline' ? 'active' : ''}" id="tabOffBtn">
+              ${icon('download')} <span>Офлайн (${localAndOffline.length})</span>
+            </button>
+            <button class="sub-nav-btn ${currentTab === 'history' ? 'active' : ''}" id="tabHistBtn">
+              ${icon('history')} <span>История</span>
             </button>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px;">
-            <h2 style="font-family:var(--font-serif);font-size:18px;">
-              ${isFav ? 'Любимые треки' : 'История прослушивания'}
-            </h2>
-            ${!isFav && history.length ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px;gap:8px;flex-wrap:wrap;">
+            <h2 style="font-family:var(--font-serif);font-size:18px;">${heading}</h2>
+            ${currentTab === 'history' && history.length ? `
               <button class="search-go-btn" id="clearHistBtn" style="height:32px;padding:0 10px;font-size:12px;background:rgba(239,68,68,0.2);color:#ef4444;border:1px solid rgba(239,68,68,0.4);">
                 Очистить
               </button>
             ` : ''}
+            ${currentTab === 'offline' ? `
+              <div style="display:flex;gap:6px;">
+                <button class="search-go-btn" id="scanPhoneMusicBtn" style="height:32px;padding:0 12px;font-size:12px;">
+                  Сканировать телефон
+                </button>
+              </div>
+            ` : ''}
           </div>
 
           <div class="track-list" id="favListResults">
-            ${count ? '' : `<div class="empty-state"><h3>${isFav ? 'Список пуст' : 'История пуста'}</h3><p>${isFav ? 'Добавляйте понравившиеся треки сердечком' : 'Здесь появятся недавно воспроизведённые треки'}</p></div>`}
+            ${count ? '' : `<div class="empty-state"><h3>Список пуст</h3><p>${currentTab === 'offline' ? 'Нажмите кнопку скачивания у любого трека или «Сканировать телефон», чтобы слушать без интернета' : 'Треки появятся здесь'}</p></div>`}
           </div>
         </div>
       `;
 
       $('#tabFavsBtn').onclick = () => { currentTab = 'favorites'; renderTab(false); };
+      $('#tabOffBtn').onclick = () => { currentTab = 'offline'; renderTab(false); };
       $('#tabHistBtn').onclick = () => { currentTab = 'history'; renderTab(false); };
+
+      const scanBtn = $('#scanPhoneMusicBtn');
+      if (scanBtn && bridge.scanDeviceMusic) {
+        scanBtn.onclick = async () => {
+          scanBtn.disabled = true;
+          scanBtn.textContent = 'Сканируем...';
+          try {
+            const res = await bridge.scanDeviceMusic();
+            const freshOff = bridge.getOfflineTracks ? await bridge.getOfflineTracks() : [];
+            localAndOffline = [...freshOff, ...(res.tracks || [])];
+            showToast(`Найдено треков на устройстве: ${res.count}`, 'success');
+            renderTab(false);
+          } catch (err) {
+            showToast(err.message || 'Ошибка доступа к файлам', 'error');
+            scanBtn.disabled = false;
+            scanBtn.textContent = 'Сканировать телефон';
+          }
+        };
+      }
 
       const clearBtn = $('#clearHistBtn');
       if (clearBtn) {
@@ -1390,11 +1578,7 @@
       }
 
       const listEl = $('#favListResults');
-      if (isFav && favs.length) {
-        renderTrackRows(listEl, favs);
-      } else if (!isFav && history.length) {
-        renderTrackRows(listEl, history);
-      }
+      if (count) renderTrackRows(listEl, activeTracks);
     }
 
     renderTab(true);
@@ -1737,6 +1921,45 @@
             </div>
             <input type="checkbox" id="setDynamicArtBg" ${settings.dynamicArtBg ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent);">
           </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Живые обои</span>
+              <span class="setting-desc">Процедурные эффекты света и погоды без тряски</span>
+            </div>
+            <input type="checkbox" id="setLiveWallpaper" ${settings.liveWallpaperEnabled !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent);">
+          </div>
+        </div>
+
+        <!-- 2a. Saved Wallpapers Gallery -->
+        <div class="settings-group">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div class="group-title" style="margin:0;">🖼️ Мои обои</div>
+            <button class="action-btn" id="addMobileWpBtn" style="flex:0 0 auto;padding:6px 12px;font-size:12px;">+ Добавить</button>
+          </div>
+          <div class="setting-desc">Все загруженные видео (.mp4, .webm) и фото сохраняются с мини-превью для быстрого выбора.</div>
+          <div class="m-wp-grid" id="mobileWpGrid">
+            <div class="m-wp-card ${!settings.activeWallpaperId ? 'active' : ''}" data-wpid="">
+              <div class="m-wp-thumb">
+                <img src="${['zen','lofi','synthwave','ocean','forest','aurora'].includes(settings.style) ? `../assets/themes/mobile/${settings.style}-${settings.appearance === 'light' ? 'light' : 'dark'}-mobile.jpg` : '../assets/mintpy-logo.png'}" alt="">
+                <span class="m-wp-badge">${!settings.activeWallpaperId ? 'АКТИВНО' : 'ТЕМА'}</span>
+              </div>
+              <div class="m-wp-name">Фон темы</div>
+            </div>
+            ${(settings.savedWallpapers || []).map((w) => {
+              const isAct = settings.activeWallpaperId === w.id;
+              const thumb = w.thumb && w.thumb.startsWith('data:image/') ? w.thumb : '../assets/mintpy-logo.png';
+              const badge = isAct ? 'АКТИВНО' : (w.kind === 'image' ? 'ФОТО' : 'ВИДЕО');
+              return `
+                <div class="m-wp-card ${isAct ? 'active' : ''}" data-wpid="${esc(w.id)}">
+                  <div class="m-wp-thumb">
+                    <img src="${thumb}" alt="">
+                    <span class="m-wp-badge">${badge}</span>
+                    <button class="m-wp-del" data-delwp="${esc(w.id)}">&times;</button>
+                  </div>
+                  <div class="m-wp-name">${esc(w.name)}</div>
+                </div>`;
+            }).join('')}
+          </div>
         </div>
 
         <!-- 2b. Quick Tools (moved from removed top bar) -->
@@ -1866,6 +2089,95 @@
         settings.dynamicArtBg = e.target.checked;
         updateDynamicArtBg();
         bridge.saveSettings(settings);
+      };
+    }
+
+    const liveWpEl = $('#setLiveWallpaper');
+    if (liveWpEl) {
+      liveWpEl.onchange = (e) => {
+        settings.liveWallpaperEnabled = e.target.checked;
+        syncMobileWallpaperVideo();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    hydrateMobileWallpaperThumbs();
+
+    const addMobileWpBtn = $('#addMobileWpBtn');
+    if (addMobileWpBtn) {
+      addMobileWpBtn.onclick = async () => {
+        const picker = bridge.pickWallpaperMedia || bridge.pickWallpaperVideo;
+        if (!picker) return;
+        const res = await picker();
+        if (!res || res.canceled) return;
+        if (res.error) {
+          showToast(res.error, 'error');
+          return;
+        }
+        ensureMobileWallpapersMigrated();
+        let thumb = '';
+        if (res.url && window.mintpyWallpaperVideo?.generateThumbnail) {
+          try {
+            thumb = await window.mintpyWallpaperVideo.generateThumbnail(res.url, res.kind || 'video');
+          } catch (_) {}
+        }
+        const entry = {
+          id: res.id || ('wp_' + Date.now().toString(36)),
+          name: res.name || 'wallpaper',
+          kind: res.kind || 'video',
+          thumb: thumb || ''
+        };
+        settings.savedWallpapers.unshift(entry);
+        if (settings.savedWallpapers.length > 30) settings.savedWallpapers = settings.savedWallpapers.slice(0, 30);
+        settings.activeWallpaperId = entry.id;
+        settings.customVideoName = entry.name;
+        settings.liveWallpaperEnabled = true;
+        settings.dynamicArtBg = false;
+        updateDynamicArtBg();
+        bridge.saveSettings(settings);
+        await syncMobileWallpaperVideo();
+        showToast(`Обои сохранены: ${entry.name}`, 'success');
+        renderSettings(container, false);
+      };
+    }
+
+    const mobileWpGrid = $('#mobileWpGrid');
+    if (mobileWpGrid) {
+      mobileWpGrid.onclick = async (e) => {
+        const delBtn = e.target.closest('[data-delwp]');
+        if (delBtn) {
+          e.stopPropagation();
+          const delId = delBtn.dataset.delwp;
+          settings.savedWallpapers = (settings.savedWallpapers || []).filter((w) => w && w.id !== delId);
+          if (bridge.removeSavedWallpaperBlob) await bridge.removeSavedWallpaperBlob(delId);
+          if (settings.activeWallpaperId === delId) {
+            settings.activeWallpaperId = '';
+            settings.customVideoName = '';
+          }
+          bridge.saveSettings(settings);
+          await syncMobileWallpaperVideo();
+          renderSettings(container, false);
+          return;
+        }
+        const card = e.target.closest('.m-wp-card');
+        if (!card) return;
+        const wpid = card.dataset.wpid || '';
+        settings.activeWallpaperId = wpid;
+        if (!wpid) {
+          settings.customVideoName = '';
+          showToast('Включён фон темы', 'info');
+        } else {
+          const found = (settings.savedWallpapers || []).find((w) => w && w.id === wpid);
+          if (found) {
+            settings.customVideoName = found.name;
+            settings.liveWallpaperEnabled = true;
+            settings.dynamicArtBg = false;
+            updateDynamicArtBg();
+          }
+        }
+        bridge.saveSettings(settings);
+        await syncMobileWallpaperVideo();
+        renderSettings(container, false);
       };
     }
 
@@ -2037,6 +2349,8 @@
       eqBands: { low: 0, mid: 0, high: 0 },
       crossfadeSeconds: 5,
       dynamicArtBg: false,
+      liveWallpaperEnabled: true,
+      customVideoName: '',
       playbackSpeed: 1.0,
       ...(loadedSettings || {})
     };
@@ -2046,6 +2360,7 @@
     syncNativeEq();
     syncPlaybackSpeed();
     updateDynamicArtBg();
+    syncMobileWallpaperVideo();
 
     const styleTag = $('#headerStyleTag');
     if (styleTag) {

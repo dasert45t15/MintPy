@@ -36,6 +36,8 @@
 #include "js_bridge.h"
 #include "json_safe.h"
 #include "json.hpp"
+#include "lan_sync.h"
+#include "mini_island.h"
 #include "tag_scanner.h"
 #include "utf_util.h"
 #include "win_helpers.h"
@@ -49,11 +51,10 @@ constexpr wchar_t kMutexName[] = L"Local\\MintPyNativeSingleInstanceMutex";
 constexpr UINT WM_MINTPY_POST_JSON = WM_APP + 1;
 constexpr UINT WM_MINTPY_TRAY = WM_APP + 2;
 constexpr UINT WM_MINTPY_EXEC_UI = WM_APP + 3;
+constexpr UINT WM_MINTPY_ISLAND_TICK = WM_APP + 4;
 
-constexpr int HK_MEDIA_PLAY_PAUSE = 100;
-constexpr int HK_MEDIA_NEXT = 101;
-constexpr int HK_MEDIA_PREV = 102;
 constexpr int HK_GLOBAL_MUTE = 200;
+constexpr int HK_GLOBAL_ISLAND = 201;
 
 constexpr int TRAY_ID_OPEN = 1001;
 constexpr int TRAY_ID_PLAYPAUSE = 1002;
@@ -72,7 +73,7 @@ struct AppState {
   std::filesystem::path app_root;
   std::filesystem::path user_data_dir;
   std::filesystem::path covers_dir;
-  std::filesystem::path pets_dir;
+  std::filesystem::path cache_dir;
   std::wstring ytdlp_path;
 
   std::mutex allowed_mutex;
@@ -82,15 +83,17 @@ struct AppState {
   std::unique_ptr<mintpy::DataStore> store;
   std::unique_ptr<mintpy::AudioProxy> proxy;
   std::unique_ptr<mintpy::DiscordIpc> discord;
+  std::unique_ptr<mintpy::LanSyncServer> lan_sync;
 
   ComPtr<ICoreWebView2Environment> wv_env;
   ComPtr<ICoreWebView2Controller> wv_ctrl;
   ComPtr<ICoreWebView2> webview;
   HMODULE wv_loader_mod = nullptr;
 
-  bool is_mini_mode = false;
-  RECT normal_bounds{0, 0, 1360, 860};
+  std::unique_ptr<mintpy::MiniIslandController> island;
+  bool start_in_mini = false;
   bool mute_hotkey_registered = false;
+  bool island_hotkey_registered = false;
 
   std::atomic<bool> shutting_down{false};
   std::atomic<int> active_workers{0};
@@ -134,9 +137,18 @@ void run_on_ui(std::function<void()> fn) {
   }
 }
 
-bool valid_pet_filename(const std::string& name) {
-  static const std::regex pet_re(R"(^pet_[A-Za-z0-9_-]+\.(png|gif|jpe?g|webp)$)", std::regex::icase);
-  return !name.empty() && name.size() < 120 && std::regex_match(name, pet_re);
+bool is_video_wallpaper_file(const std::filesystem::path& p) {
+  std::string ext = mintpy::to_lower_ascii(mintpy::wide_to_utf8(p.extension().wstring()));
+  return ext == ".mp4" || ext == ".webm" || ext == ".mov";
+}
+
+bool is_image_wallpaper_file(const std::filesystem::path& p) {
+  std::string ext = mintpy::to_lower_ascii(mintpy::wide_to_utf8(p.extension().wstring()));
+  return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp" || ext == ".gif";
+}
+
+bool is_wallpaper_media_file(const std::filesystem::path& p) {
+  return is_video_wallpaper_file(p) || is_image_wallpaper_file(p);
 }
 
 void hydrate_allowed_files() {
@@ -183,17 +195,43 @@ void hydrate_allowed_files() {
   collect_tracks(g_app->store->get_history());
   auto pb = g_app->store->get_playback_state();
   collect_tracks(pb.value("queue", nlohmann::json::array()));
+
+  auto st = g_app->store->get_settings();
+  auto whitelist_wp = [&](const std::string& utf8_p) {
+    if (utf8_p.empty()) return;
+    std::filesystem::path wp(mintpy::utf8_to_wide(utf8_p));
+    if (!is_wallpaper_media_file(wp)) return;
+    auto canon_wp = std::filesystem::weakly_canonical(wp, ec);
+    if (!ec && std::filesystem::is_regular_file(canon_wp, ec)) {
+      std::lock_guard lk(g_app->allowed_mutex);
+      g_app->allowed_local_files.insert(canon_wp.wstring());
+    }
+  };
+  whitelist_wp(st.value("customVideoWallpaper", ""));
+  whitelist_wp(st.value("miniWallpaperPath", ""));
+  if (st.contains("savedWallpapers") && st["savedWallpapers"].is_array()) {
+    for (const auto& item : st["savedWallpapers"]) {
+      if (item.is_object()) whitelist_wp(item.value("path", ""));
+    }
+  }
 }
 
 void update_window_geometry() {
   if (!g_app || !g_app->hwnd || !g_app->wv_ctrl) return;
   RECT rc{};
+  if (g_app->island && g_app->island->get_webview_bounds_override(rc)) {
+    g_app->wv_ctrl->put_Bounds(rc);
+    return;
+  }
   GetClientRect(g_app->hwnd, &rc);
   g_app->wv_ctrl->put_Bounds(rc);
 }
 
 void show_main_window() {
   if (!g_app || !g_app->hwnd) return;
+  if (g_app->island && g_app->island->is_mini()) {
+    g_app->island->exit_mini_mode();
+  }
   if (IsIconic(g_app->hwnd)) ShowWindow(g_app->hwnd, SW_RESTORE);
   ShowWindow(g_app->hwnd, SW_SHOW);
   SetForegroundWindow(g_app->hwnd);
@@ -201,41 +239,77 @@ void show_main_window() {
 
 void apply_native_window_frame(HWND hwnd);
 
-void set_mini_mode(bool enable) {
-  if (!g_app || !g_app->hwnd || enable == g_app->is_mini_mode) return;
-  if (enable) {
-    GetWindowRect(g_app->hwnd, &g_app->normal_bounds);
-    if (IsZoomed(g_app->hwnd)) ShowWindow(g_app->hwnd, SW_RESTORE);
-    g_app->is_mini_mode = true;
-    HMONITOR hMon = MonitorFromRect(&g_app->normal_bounds, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(hMon, &mi);
-    int w = 460, h = 138;
-    int x = (std::min<int>)(g_app->normal_bounds.left, mi.rcWork.right - w - 24);
-    int y = (std::min<int>)(g_app->normal_bounds.top, mi.rcWork.bottom - h - 24);
-    SetWindowPos(g_app->hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    apply_native_window_frame(g_app->hwnd);
-    emit_event("window:mini-mode-changed", true);
-  } else {
-    g_app->is_mini_mode = false;
-    int w = (std::max<int>)(980, g_app->normal_bounds.right - g_app->normal_bounds.left);
-    int h = (std::max<int>)(680, g_app->normal_bounds.bottom - g_app->normal_bounds.top);
-    SetWindowPos(g_app->hwnd, HWND_NOTOPMOST, g_app->normal_bounds.left, g_app->normal_bounds.top, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    apply_native_window_frame(g_app->hwnd);
-    emit_event("window:mini-mode-changed", false);
-  }
-}
-
 void apply_window_opacity(double v) {
   if (!g_app || !g_app->hwnd) return;
   double clamped = std::clamp(v, 0.05, 1.0);
   LONG_PTR ex = GetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE);
   if (clamped < 0.999) {
     if (!(ex & WS_EX_LAYERED)) SetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-    SetLayeredWindowAttributes(g_app->hwnd, 0, static_cast<BYTE>(clamped * 255.0), LWA_ALPHA);
+    SetLayeredWindowAttributes(g_app->hwnd, 0, static_cast<BYTE>(std::lround(clamped * 255.0)), LWA_ALPHA);
   } else if (ex & WS_EX_LAYERED) {
     SetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
   }
+}
+
+nlohmann::json read_autostart_state() {
+  HKEY hKey = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+    return {{"enabled", false}, {"mode", "normal"}};
+  }
+  wchar_t buf[1024]{};
+  DWORD sz = sizeof(buf);
+  DWORD type = 0;
+  LONG rc = RegQueryValueExW(hKey, L"MintPy", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz);
+  RegCloseKey(hKey);
+  if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
+    return {{"enabled", false}, {"mode", "normal"}};
+  }
+  std::wstring val(buf);
+  std::string mode = "normal";
+  if (val.find(L"--start-mini") != std::wstring::npos) mode = "mini";
+  else if (val.find(L"--start-tray") != std::wstring::npos) mode = "tray";
+  return {{"enabled", true}, {"mode", mode}};
+}
+
+bool write_autostart_state(bool enabled, const std::string& mode) {
+  HKEY hKey = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      0, nullptr, 0, KEY_SET_VALUE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  LONG rc = ERROR_SUCCESS;
+  if (!enabled) {
+    rc = RegDeleteValueW(hKey, L"MintPy");
+    if (rc == ERROR_FILE_NOT_FOUND) rc = ERROR_SUCCESS;
+  } else {
+    wchar_t exe_buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(exe_buf) + L"\"";
+    if (mode == "mini") cmd += L" --start-mini";
+    else if (mode == "tray") cmd += L" --start-tray";
+    DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+    rc = RegSetValueExW(hKey, L"MintPy", 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()), bytes);
+  }
+  RegCloseKey(hKey);
+  return rc == ERROR_SUCCESS;
+}
+
+nlohmann::json list_audio_cache_info() {
+  nlohmann::json ids = nlohmann::json::array();
+  uint64_t total_bytes = 0;
+  if (!g_app || g_app->cache_dir.empty()) return {{"ids", ids}, {"count", 0}, {"totalBytes", 0}};
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(g_app->cache_dir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    auto p = entry.path();
+    if (mintpy::to_lower_ascii(mintpy::wide_to_utf8(p.extension().wstring())) != ".m4a") continue;
+    std::string stem = mintpy::wide_to_utf8(p.stem().wstring());
+    if (stem.size() == 11) {
+      ids.push_back("yt:" + stem);
+      total_bytes += entry.file_size(ec);
+    }
+  }
+  return {{"ids", ids}, {"count", ids.size()}, {"totalBytes", total_bytes}};
 }
 
 void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, std::vector<std::filesystem::path> extra_files = {}) {
@@ -272,7 +346,43 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       return;
     }
 
-    if (op == "yt-dlp-status") { reply_ok(true); return; }
+    if (op == "yt-dlp-status") { reply_ok({{"installed", !g_app->ytdlp_path.empty()}}); return; }
+    if (op == "update-ytdlp") {
+      spawn_worker([id]() {
+        std::filesystem::path dest = g_app->user_data_dir / L"bin" / L"yt-dlp.exe";
+        bool ok = mintpy::HttpClient::download_file(
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", dest, 120000);
+        if (ok && g_app && !g_app->shutting_down.load()) {
+          g_app->ytdlp_path = dest.wstring();
+          if (g_app->proxy) g_app->proxy->set_ytdlp_path(dest.wstring());
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}, {"path", mintpy::wide_to_utf8(dest.wstring())}}}});
+        } else {
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Download failed"}}}});
+        }
+      });
+      return;
+    }
+    if (op == "check-app-update") {
+      std::string ver = args.value("currentVersion", "6.2.0");
+      spawn_worker([id, ver]() {
+        auto info = mintpy::HttpClient::check_github_release(ver);
+        post_json_to_js({{"id", id}, {"ok", true}, {"result", info}});
+      });
+      return;
+    }
+    if (op == "open-external-url") {
+      std::string url = args.value("url", "");
+      if (url.rfind("https://", 0) == 0 && url.size() < 512) {
+        std::wstring wurl = mintpy::utf8_to_wide(url);
+        run_on_ui([wurl]() {
+          ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        });
+        reply_ok(true);
+      } else {
+        reply_ok(false);
+      }
+      return;
+    }
     if (op == "get-stream-info") {
       reply_ok({{"base", g_app->proxy->base_url()}, {"token", g_app->proxy->token()}});
       return;
@@ -284,31 +394,6 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       g_app->store->save_settings(s);
       if (g_app->discord) g_app->discord->set_enabled(s.value("discordRpcEnabled", true));
       reply_ok(true);
-      return;
-    }
-    if (op == "setup:complete") {
-      auto opts = args.contains("options") && args["options"].is_object() ? args["options"] : nlohmann::json::object();
-      auto saved = g_app->store->complete_setup(opts);
-      if (mintpy::jbool(opts, "createShortcut", false)) {
-        run_on_ui([]() { mintpy::create_desktop_shortcut(); });
-      }
-      reply_ok({{"ok", true}, {"settings", saved}});
-      return;
-    }
-    if (op == "setup:set-window-mode") {
-      std::string mode = args.value("mode", "main");
-      run_on_ui([]() {
-        RECT rc{};
-        GetWindowRect(g_app->hwnd, &rc);
-        HMONITOR mon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO mi{sizeof(mi)};
-        GetMonitorInfoW(mon, &mi);
-        int w = rc.right - rc.left, h = rc.bottom - rc.top;
-        int x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - w) / 2;
-        int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - h) / 2;
-        SetWindowPos(g_app->hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-      });
-      reply_ok({{"ok", true}, {"mode", mode}});
       return;
     }
 
@@ -373,18 +458,159 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
 
     if (op == "window:set-mini-mode") {
       bool enable = args.value("isMini", false);
-      run_on_ui([enable]() { set_mini_mode(enable); });
+      bool hasCfg = args.contains("edge") || args.contains("yRatio") || args.contains("autoHide") || args.contains("hideInFullscreen");
+      std::string edge = mintpy::jstr(args, "edge", "top");
+      double y_ratio = mintpy::jnum(args, "yRatio", 0.35);
+      bool auto_hide = args.value("autoHide", true);
+      bool hide_fs = args.value("hideInFullscreen", false);
+      run_on_ui([enable, hasCfg, edge, y_ratio, auto_hide, hide_fs]() {
+        if (!g_app || !g_app->island) return;
+        if (hasCfg) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs);
+        if (enable) g_app->island->enter_mini_mode();
+        else g_app->island->exit_mini_mode();
+      });
       reply_ok(enable);
       return;
     }
-    if (op == "window:get-mini-mode") { reply_ok(g_app->is_mini_mode); return; }
+    if (op == "window:get-mini-mode") {
+      reply_ok(g_app && g_app->island ? g_app->island->is_mini() : false);
+      return;
+    }
+    if (op == "window:get-island-state") {
+      reply_ok(g_app && g_app->island ? g_app->island->get_state_json() : nlohmann::json{{"isMini", false}});
+      return;
+    }
+    if (op == "window:set-island-config") {
+      std::string edge = mintpy::jstr(args, "edge", "top");
+      double y_ratio = mintpy::jnum(args, "yRatio", 0.35);
+      bool auto_hide = args.value("autoHide", true);
+      bool hide_fs = args.value("hideInFullscreen", false);
+      run_on_ui([edge, y_ratio, auto_hide, hide_fs]() {
+        if (g_app && g_app->island) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs);
+      });
+      reply_ok(true);
+      return;
+    }
+    if (op == "window:island-cycle-dock") {
+      run_on_ui([]() {
+        if (g_app && g_app->island) g_app->island->cycle_dock_edge();
+      });
+      reply_ok(true);
+      return;
+    }
+    if (op == "window:get-launch-mode") {
+      bool mini = g_app && g_app->start_in_mini;
+      if (g_app) g_app->start_in_mini = false;
+      reply_ok(mini ? "mini" : "normal");
+      return;
+    }
 
-    if (op == "set-global-mute") {
+    if (op == "get-autostart") { reply_ok(read_autostart_state()); return; }
+    if (op == "set-autostart") {
+      bool en = args.value("enabled", false);
+      std::string mode = mintpy::jstr(args, "mode", "normal");
+      reply_ok(write_autostart_state(en, mode));
+      return;
+    }
+
+    if (op == "cache:get-info") { reply_ok(list_audio_cache_info()); return; }
+    if (op == "cache:remove-track") {
+      std::string raw_vid = mintpy::jstr(args, "videoId", "");
+      if (raw_vid.rfind("yt:", 0) == 0) raw_vid = raw_vid.substr(3);
+      static const std::regex vid_re(R"(^[A-Za-z0-9_-]{11}$)");
+      if (!std::regex_match(raw_vid, vid_re)) { reply_ok(false); return; }
+      std::error_code ec;
+      bool removed = std::filesystem::remove(g_app->cache_dir / mintpy::utf8_to_wide(raw_vid + ".m4a"), ec);
+      reply_ok(removed);
+      return;
+    }
+    if (op == "cache:clear") {
+      std::error_code ec;
+      for (const auto& entry : std::filesystem::directory_iterator(g_app->cache_dir, ec)) {
+        if (entry.is_regular_file(ec)) std::filesystem::remove(entry.path(), ec);
+      }
+      reply_ok(true);
+      return;
+    }
+    if (op == "cache:download-track") {
+      std::string raw_vid = mintpy::jstr(args, "videoId", "");
+      if (raw_vid.rfind("yt:", 0) == 0) raw_vid = raw_vid.substr(3);
+      static const std::regex vid_re(R"(^[A-Za-z0-9_-]{11}$)");
+      if (!std::regex_match(raw_vid, vid_re)) { reply_err("Invalid YouTube ID for cache"); return; }
+      spawn_worker([id, raw_vid]() {
+        try {
+          std::filesystem::path dest = g_app->cache_dir / mintpy::utf8_to_wide(raw_vid + ".m4a");
+          std::error_code ec;
+          if (std::filesystem::is_regular_file(dest, ec) && std::filesystem::file_size(dest, ec) > 1024) {
+            post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}, {"id", "yt:" + raw_vid}, {"bytes", std::filesystem::file_size(dest, ec)}}}});
+            return;
+          }
+          auto rs = mintpy::HttpClient::resolve_youtube_stream(raw_vid, g_app->ytdlp_path);
+          if (!rs.ok()) {
+            post_json_to_js({{"id", id}, {"ok", false}, {"error", "Stream resolve failed"}});
+            return;
+          }
+          std::filesystem::path tmp = dest;
+          tmp += L".part";
+          std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+          if (!ofs.good()) {
+            post_json_to_js({{"id", id}, {"ok", false}, {"error", "Cache file open failed"}});
+            return;
+          }
+          uint64_t written = 0;
+          bool write_ok = true;
+          bool streamed = mintpy::HttpClient::stream_url(
+              rs.url,
+              "",
+              [](int status, const std::map<std::string, std::string>&) -> bool {
+                return status >= 200 && status < 400;
+              },
+              [&](const char* data, size_t len) -> bool {
+                if (!write_ok || g_app->shutting_down.load()) return false;
+                written += len;
+                if (written > 80ULL * 1024ULL * 1024ULL) { write_ok = false; return false; }
+                ofs.write(data, static_cast<std::streamsize>(len));
+                if (!ofs.good()) { write_ok = false; return false; }
+                return true;
+              },
+              rs.user_agent,
+              "GET");
+          ofs.close();
+          if (streamed && write_ok && written > 4096) {
+            if (MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+              post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}, {"id", "yt:" + raw_vid}, {"bytes", written}}}});
+              return;
+            }
+          }
+          std::filesystem::remove(tmp, ec);
+          post_json_to_js({{"id", id}, {"ok", false}, {"error", "Cache download incomplete"}});
+        } catch (const std::exception& e) {
+          post_json_to_js({{"id", id}, {"ok", false}, {"error", e.what()}});
+        }
+      });
+      return;
+    }
+
+    if (op == "lan-sync:start") {
+      if (g_app && g_app->lan_sync) reply_ok(g_app->lan_sync->start());
+      else reply_err("LAN sync unavailable");
+      return;
+    }
+    if (op == "lan-sync:stop") {
+      if (g_app && g_app->lan_sync) g_app->lan_sync->stop();
+      reply_ok(true);
+      return;
+    }
+
+    if (op == "set-global-mute" || op == "set-global-island-hotkey") {
+      const bool is_island_hk = (op == "set-global-island-hotkey");
       std::string acc = mintpy::jstr(args, "acc", "");
-      run_on_ui([id, acc]() {
-        if (g_app->mute_hotkey_registered) {
-          UnregisterHotKey(g_app->hwnd, HK_GLOBAL_MUTE);
-          g_app->mute_hotkey_registered = false;
+      run_on_ui([id, acc, is_island_hk]() {
+        int hk_id = is_island_hk ? HK_GLOBAL_ISLAND : HK_GLOBAL_MUTE;
+        bool& reg_flag = is_island_hk ? g_app->island_hotkey_registered : g_app->mute_hotkey_registered;
+        if (reg_flag) {
+          UnregisterHotKey(g_app->hwnd, hk_id);
+          reg_flag = false;
         }
         if (acc.empty()) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}}}});
@@ -395,11 +621,11 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Unsupported shortcut"}}}});
           return;
         }
-        if (!RegisterHotKey(g_app->hwnd, HK_GLOBAL_MUTE, mods | MOD_NOREPEAT, vk)) {
+        if (!RegisterHotKey(g_app->hwnd, hk_id, mods | MOD_NOREPEAT, vk)) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Shortcut already in use"}}}});
           return;
         }
-        g_app->mute_hotkey_registered = true;
+        reg_flag = true;
         post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}}}});
       });
       return;
@@ -423,60 +649,36 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       return;
     }
 
-    // Custom pets handlers
-    if (op == "pick-pet-image") {
-      run_on_ui([id]() {
-        auto src = mintpy::pick_open_file_dialog(g_app->hwnd, L"Images", L"*.png;*.gif;*.jpg;*.jpeg;*.webp");
-        if (src.empty()) { post_json_to_js({{"id", id}, {"ok", true}, {"result", nullptr}}); return; }
-        std::error_code ec;
-        if (std::filesystem::file_size(src, ec) > 8 * 1024 * 1024) {
+    // Custom video/image wallpaper picker (whitelists selected file in AudioProxy HTTP 206 Range server)
+    if (op == "pick-wallpaper-video" || op == "pick-wallpaper-media") {
+      const bool allow_images = (op == "pick-wallpaper-media");
+      run_on_ui([id, allow_images]() {
+        const wchar_t* label = allow_images ? L"Wallpapers (Video & Image)" : L"Video Wallpapers";
+        const wchar_t* spec = allow_images ? L"*.mp4;*.webm;*.mov;*.jpg;*.jpeg;*.png;*.webp;*.gif" : L"*.mp4;*.webm;*.mov";
+        auto src = mintpy::pick_open_file_dialog(g_app->hwnd, label, spec);
+        if (src.empty()) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", nullptr}});
           return;
         }
-        std::filesystem::create_directories(g_app->pets_dir, ec);
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        std::wstring ext = std::filesystem::path(src).extension().wstring();
-        std::string dest_name = "pet_" + std::to_string(ms) + mintpy::to_lower_ascii(mintpy::wide_to_utf8(ext));
-        std::filesystem::copy_file(src, g_app->pets_dir / mintpy::utf8_to_wide(dest_name), std::filesystem::copy_options::overwrite_existing, ec);
-        post_json_to_js({{"id", id}, {"ok", true}, {"result", dest_name}});
-      });
-      return;
-    }
-    if (op == "get-custom-pets") {
-      nlohmann::json out = nlohmann::json::array();
-      std::error_code ec;
-      if (std::filesystem::exists(g_app->pets_dir, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(g_app->pets_dir, ec)) {
-          if (!entry.is_regular_file(ec)) continue;
-          std::string fname = mintpy::wide_to_utf8(entry.path().filename().wstring());
-          if (!valid_pet_filename(fname)) continue;
-          std::string stem = mintpy::wide_to_utf8(entry.path().stem().wstring());
-          out.push_back({{"id", "custom:" + fname}, {"name", stem}, {"file", fname}});
+        std::error_code ec;
+        auto canon = std::filesystem::weakly_canonical(src, ec);
+        bool valid = !ec && std::filesystem::is_regular_file(canon, ec) &&
+                     (allow_images ? is_wallpaper_media_file(canon) : is_video_wallpaper_file(canon));
+        if (!valid) {
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", nullptr}});
+          return;
         }
-      }
-      reply_ok(out);
-      return;
-    }
-    if (op == "delete-custom-pet") {
-      std::string file = args.value("file", "");
-      if (!valid_pet_filename(file)) { reply_ok(false); return; }
-      std::error_code ec;
-      reply_ok(std::filesystem::remove(g_app->pets_dir / mintpy::utf8_to_wide(file), ec));
-      return;
-    }
-    if (op == "get-pet-data-url") {
-      std::string file = args.value("file", "");
-      if (!valid_pet_filename(file)) { reply_ok(""); return; }
-      auto p = g_app->pets_dir / mintpy::utf8_to_wide(file);
-      std::error_code ec;
-      uint64_t sz = std::filesystem::file_size(p, ec);
-      if (ec || sz == 0 || sz > 8 * 1024 * 1024) { reply_ok(""); return; }
-      std::ifstream ifs(p, std::ios::binary);
-      std::vector<unsigned char> bytes(sz);
-      ifs.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz));
-      std::string ext = mintpy::to_lower_ascii(mintpy::wide_to_utf8(p.extension().wstring()));
-      std::string mime = ext == ".png" ? "image/png" : ext == ".gif" ? "image/gif" : ext == ".webp" ? "image/webp" : "image/jpeg";
-      reply_ok("data:" + mime + ";base64," + mintpy::base64_encode(bytes.data(), bytes.size()));
+        {
+          std::lock_guard lk(g_app->allowed_mutex);
+          g_app->allowed_local_files.insert(canon.wstring());
+        }
+        std::string kind = is_video_wallpaper_file(canon) ? "video" : "image";
+        post_json_to_js({{"id", id}, {"ok", true}, {"result", {
+            {"path", mintpy::wide_to_utf8(canon.wstring())},
+            {"name", mintpy::wide_to_utf8(canon.filename().wstring())},
+            {"kind", kind}
+        }}});
+      });
       return;
     }
 
@@ -486,9 +688,8 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
         if (out_path.empty()) { post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"canceled", true}}}}); return; }
         nlohmann::json payload = {
             {"format", "mintpy-backup"},
-            {"version", 1},
-            {"data", g_app->store->dump_all()},
-            {"customPets", nlohmann::json::array()}
+            {"version", 2},
+            {"data", g_app->store->dump_all()}
         };
         std::ofstream ofs{std::filesystem::path(out_path), std::ios::binary | std::ios::trunc};
         ofs << payload.dump(2);
@@ -530,7 +731,19 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       std::string q = args.value("q", "");
       spawn_worker([id, q]() {
         try {
-          auto tracks = mintpy::HttpClient::youtube_search(q, 20);
+          auto tracks = mintpy::HttpClient::youtube_search(q, 24);
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", tracks}});
+        } catch (const std::exception& e) {
+          post_json_to_js({{"id", id}, {"ok", false}, {"error", e.what()}});
+        }
+      });
+      return;
+    }
+    if (op == "get-related-tracks") {
+      std::string vid = args.value("videoId", "");
+      spawn_worker([id, vid]() {
+        try {
+          auto tracks = mintpy::HttpClient::youtube_related(vid, 16);
           post_json_to_js({{"id", id}, {"ok", true}, {"result", tracks}});
         } catch (const std::exception& e) {
           post_json_to_js({{"id", id}, {"ok", false}, {"error", e.what()}});
@@ -804,9 +1017,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
   switch (uMsg) {
     case WM_CREATE:
       DragAcceptFiles(hwnd, TRUE);
-      RegisterHotKey(hwnd, HK_MEDIA_PLAY_PAUSE, 0, VK_MEDIA_PLAY_PAUSE);
-      RegisterHotKey(hwnd, HK_MEDIA_NEXT, 0, VK_MEDIA_NEXT_TRACK);
-      RegisterHotKey(hwnd, HK_MEDIA_PREV, 0, VK_MEDIA_PREV_TRACK);
       init_tray_icon(hwnd);
       return 0;
 
@@ -815,7 +1025,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
       break;
 
     case WM_NCHITTEST: {
-      if (g_app && g_app->is_mini_mode) return HTCLIENT;
+      if (g_app && g_app->island && g_app->island->is_mini_or_animating()) return HTCLIENT;
       RECT rc{};
       GetWindowRect(hwnd, &rc);
       int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
@@ -837,23 +1047,49 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
     case WM_GETMINMAXINFO: {
       auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-      if (g_app && g_app->is_mini_mode) {
-        mmi->ptMinTrackSize = {400, 130};
+      if (g_app && g_app->island && g_app->island->is_mini_or_animating()) {
+        mmi->ptMinTrackSize = {24, 24};
       } else {
         mmi->ptMinTrackSize = {980, 680};
       }
       return 0;
     }
 
+    case WM_MINTPY_ISLAND_TICK:
+      if (g_app && g_app->island) g_app->island->on_vsync_tick();
+      return 0;
+
+    case WM_TIMER:
+      if (g_app && g_app->island && g_app->island->on_timer(wParam)) return 0;
+      break;
+
+    case WM_ENTERSIZEMOVE:
+      if (g_app && g_app->island) g_app->island->on_enter_size_move();
+      return 0;
+
+    case WM_EXITSIZEMOVE:
+      if (g_app && g_app->island) g_app->island->on_exit_size_move();
+      return 0;
+
     case WM_SIZE:
       update_window_geometry();
       return 0;
 
+    case WM_ACTIVATEAPP:
+      if (wParam == FALSE && g_app && g_app->island && g_app->island->is_mini()) {
+        g_app->island->ensure_topmost_if_needed(true);
+      }
+      return 0;
+
+    case WM_DISPLAYCHANGE:
+      if (g_app && g_app->island && g_app->island->is_mini()) {
+        g_app->island->ensure_topmost_if_needed(true);
+      }
+      break;
+
     case WM_HOTKEY:
-      if (wParam == HK_MEDIA_PLAY_PAUSE) emit_event("media-command", "play-pause");
-      else if (wParam == HK_MEDIA_NEXT) emit_event("media-command", "next-track");
-      else if (wParam == HK_MEDIA_PREV) emit_event("media-command", "prev-track");
-      else if (wParam == HK_GLOBAL_MUTE) emit_event("global-mute-triggered");
+      if (wParam == HK_GLOBAL_MUTE) emit_event("global-mute-triggered");
+      else if (wParam == HK_GLOBAL_ISLAND) emit_event("global-island-triggered");
       return 0;
 
     case WM_MINTPY_POST_JSON: {
@@ -909,10 +1145,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
       break;
 
     case WM_DESTROY:
-      UnregisterHotKey(hwnd, HK_MEDIA_PLAY_PAUSE);
-      UnregisterHotKey(hwnd, HK_MEDIA_NEXT);
-      UnregisterHotKey(hwnd, HK_MEDIA_PREV);
+      if (g_app && g_app->lan_sync) g_app->lan_sync->stop();
+      if (g_app && g_app->island) g_app->island->shutdown();
       if (g_app && g_app->mute_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_MUTE);
+      if (g_app && g_app->island_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_ISLAND);
       if (g_app && g_app->tray_added) Shell_NotifyIconW(NIM_DELETE, &g_app->nid);
       PostQuitMessage(0);
       return 0;
@@ -955,21 +1191,49 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
   AppState state;
   g_app = &state;
+  std::wstring raw_cmd(GetCommandLineW());
+  bool start_tray = (raw_cmd.find(L"--start-tray") != std::wstring::npos);
+  state.start_in_mini = (raw_cmd.find(L"--start-mini") != std::wstring::npos);
+
   state.app_root = mintpy::find_app_root();
   state.user_data_dir = mintpy::get_app_data_dir();
   state.covers_dir = state.user_data_dir / L"covers";
-  state.pets_dir = state.user_data_dir / L"pets";
+  state.cache_dir = state.user_data_dir / L"cache";
   state.ytdlp_path = mintpy::find_ytdlp_exe(state.app_root);
 
   std::error_code ec;
   std::filesystem::create_directories(state.covers_dir, ec);
+  std::filesystem::create_directories(state.cache_dir, ec);
 
   state.store = std::make_unique<mintpy::DataStore>(state.user_data_dir / L"mintpy-data.json");
   state.store->load();
   hydrate_allowed_files();
 
-  state.proxy = std::make_unique<mintpy::AudioProxy>(state.allowed_local_files, state.allowed_mutex, state.ytdlp_path);
+  state.proxy = std::make_unique<mintpy::AudioProxy>(state.allowed_local_files, state.allowed_mutex, state.ytdlp_path, state.cache_dir);
   state.proxy->start();
+
+  state.lan_sync = std::make_unique<mintpy::LanSyncServer>(
+      [&state]() { return state.store->dump_all(); },
+      [&state](const nlohmann::json& backup, std::string& err) -> bool {
+        if (!backup.is_object()) { err = "Invalid JSON"; return false; }
+        std::string fmt = backup.value("format", "");
+        if (fmt == "mintpy-backup" && backup.contains("data") && backup["data"].is_object()) {
+          state.store->replace_all(backup["data"]);
+        } else if (fmt == "mintpy-mobile-backup" || backup.contains("playlists") || backup.contains("favorites")) {
+          nlohmann::json converted = state.store->dump_all();
+          if (backup.contains("settings") && backup["settings"].is_object()) converted["settings"] = backup["settings"];
+          if (backup.contains("favorites") && backup["favorites"].is_array()) converted["favorites"] = backup["favorites"];
+          if (backup.contains("playlists") && backup["playlists"].is_array()) converted["playlists"] = backup["playlists"];
+          if (backup.contains("history") && backup["history"].is_array()) converted["history"] = backup["history"];
+          state.store->replace_all(converted);
+        } else {
+          err = "Unsupported backup format";
+          return false;
+        }
+        hydrate_allowed_files();
+        emit_event("lan-sync-imported", true);
+        return true;
+      });
 
   state.discord = std::make_unique<mintpy::DiscordIpc>();
   auto init_settings = state.store->get_settings();
@@ -1004,11 +1268,29 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   if (!hwnd) return 1;
   state.hwnd = hwnd;
 
+  state.island = std::make_unique<mintpy::MiniIslandController>(
+      hwnd,
+      WM_MINTPY_ISLAND_TICK,
+      [](const std::string& ev, const nlohmann::json& payload) { emit_event(ev, payload); },
+      [](HWND target_hwnd) { apply_native_window_frame(target_hwnd); },
+      []() { update_window_geometry(); });
+  state.island->configure(
+      init_settings.value("miniDockEdge", "top"),
+      init_settings.value("miniDockYRatio", 0.35),
+      init_settings.value("miniAutoHide", true),
+      init_settings.value("miniHideInFullscreen", false));
+
   // Native Windows 11 rounded corners and dark titlebar frame
   apply_native_window_frame(hwnd);
 
-  ShowWindow(hwnd, nCmdShow);
-  UpdateWindow(hwnd);
+  if (state.start_in_mini && !start_tray) {
+    state.island->enter_mini_immediate(RECT{x, y, x + w, y + h});
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd);
+  } else if (!start_tray) {
+    ShowWindow(hwnd, nCmdShow);
+    UpdateWindow(hwnd);
+  }
   init_webview2(hwnd);
 
   MSG msg{};
@@ -1018,12 +1300,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   }
 
   state.shutting_down.store(true);
+  if (state.island) state.island->shutdown();
   for (int i = 0; i < 120 && state.active_workers.load() > 0; ++i) {
     Sleep(15);
   }
   state.discord->stop();
+  if (state.lan_sync) state.lan_sync->stop();
   state.proxy->stop();
   state.store->flush_sync();
+  state.island.reset();
   if (state.wv_ctrl) state.wv_ctrl->Close();
   if (state.wv_loader_mod) FreeLibrary(state.wv_loader_mod);
   g_app = nullptr;

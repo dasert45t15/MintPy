@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import zipfile
 from PIL import Image
 
 
@@ -23,7 +24,7 @@ def main():
     with open(os.path.join(base_dir, "package.json"), "r", encoding="utf-8") as pf:
         pkg = json.load(pf)
 
-    version_name = str(pkg.get("version", "6.0.0")).strip()
+    version_name = str(pkg.get("version", "6.2.0")).strip()
     version_code = str(compute_version_code(version_name))
 
     android_src_root = os.path.join(base_dir, "android")
@@ -140,9 +141,17 @@ def main():
                 class_files.append(os.path.join(root_w, f))
     subprocess.check_call(["cmd.exe", "/c", d8_bat, "--lib", android_jar, "--output", bin_dir] + class_files, env=env)
 
-    print("[5/6] Packaging classes.dex and web assets with jar tool...")
+    print("[5/6] Packaging classes.dex and web assets (storing media uncompressed for AssetManager.openFd)...")
     subprocess.check_call([jar_exe, "-uf", unaligned_apk, "-C", bin_dir, "classes.dex"], env=env)
-    subprocess.check_call([jar_exe, "-uf", unaligned_apk, "-C", build_dir, "assets"], env=env)
+    store_exts = {".mp4", ".webm", ".mov", ".ogg", ".wav", ".mp3", ".jpg", ".jpeg", ".png", ".webp"}
+    with zipfile.ZipFile(unaligned_apk, "a") as zf:
+        for root_a, _, files_a in os.walk(assets_dest):
+            for fa in sorted(files_a):
+                full_a = os.path.join(root_a, fa)
+                rel_a = os.path.relpath(full_a, build_dir).replace("\\", "/")
+                ext_a = os.path.splitext(fa)[1].lower()
+                compress_mode = zipfile.ZIP_STORED if ext_a in store_exts else zipfile.ZIP_DEFLATED
+                zf.write(full_a, rel_a, compress_type=compress_mode)
 
     print("[6/6] zipalign & apksigner...")
     releases_dir = os.path.join(base_dir, "releases")

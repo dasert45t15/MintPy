@@ -91,6 +91,8 @@ test('native C++20 and standalone Android Java sources exist with zero hardcoded
     'native/CMakeLists.txt',
     'native/res/resource.rc',
     'native/src/main.cpp',
+    'native/src/mini_island.cpp',
+    'native/src/lan_sync.cpp',
     'native/src/http_client.cpp',
     'native/src/audio_proxy.cpp',
     'native/src/data_store.cpp',
@@ -122,8 +124,38 @@ test('native C++20 and standalone Android Java sources exist with zero hardcoded
   }
 });
 
-test('legacy Electron dead files remain absent', () => {
-  for (const dead of ['app.js', 'preload.js', 'src/main', 'src/mobile-bridge.js', 'src/styles.css', 'src_mobile/styles.css', 'landing']) {
+test('legacy Electron dead files, v1-v5 artifacts, and old concept icons remain absent, and CSP is enforced', () => {
+  for (const dead of [
+    'app.js', 'preload.js', 'src/main', 'src/mobile-bridge.js', 'src/styles.css', 'src_mobile/styles.css', 'landing',
+    'src/pets.js', 'assets/pets', 'assets/mintpy-logo-chroma.png'
+  ]) {
     assert.ok(!fs.existsSync(path.join(ROOT, dead)), `Obsolete path should not exist: ${dead}`);
+  }
+  const desktopHtml = readText('src/index.html');
+  const mobileHtml = readText('src_mobile/index.html');
+  const desktopJs = readText('src/main.js');
+  const desktopFxJs = readText('src/ui-fx.js');
+  const desktopBaseCss = readText('src/css/base.css');
+  const desktopThemesCss = readText('src/css/themes.css');
+  const desktopAnimCss = readText('src/css/animations.css');
+
+  assert.ok(!desktopHtml.includes('mintpy-setup-overlay'), 'In-app Master Setup overlay must remain removed from src/index.html');
+  assert.ok(!desktopJs.includes('initSetupWizard'), 'In-app Master Setup wizard must remain removed from src/main.js');
+  assert.ok(!/class=["']hd\b/.test(desktopHtml), 'All legacy vector titlebar SVGs (.hd-*) must remain removed from src/index.html');
+  assert.ok(!desktopBaseCss.includes('.hd-'), 'Legacy .hd-* titlebar SVG rules must remain removed from src/css/base.css');
+  assert.ok(!desktopThemesCss.includes('.hd-'), 'Legacy .hd-* titlebar SVG rules must remain removed from src/css/themes.css');
+  assert.ok(!desktopFxJs.includes('ensureVinylHalo') && !desktopAnimCss.includes('mp-vinyl-halo-canvas'), 'Legacy radial halo circle behind vinyl disc must remain removed');
+  assert.ok(!desktopHtml.includes('rising-sun') && !desktopHtml.includes('ink-mountain'), 'Legacy v1 CSS sun/mountain divs must remain removed');
+  assert.ok(!desktopJs.includes('home-vinyl-grooves') && !desktopJs.includes('createPetCompanion'), 'Legacy vinyl grooves and disabled pets stub must remain removed');
+  assert.ok(desktopHtml.includes('Content-Security-Policy'), 'Desktop index.html must enforce CSP');
+  assert.ok(mobileHtml.includes('Content-Security-Policy'), 'Mobile index.html must enforce CSP');
+});
+
+test('living wallpaper v3 shaders preserve stationary texture sampling (zero UV shake) and expose hardware video API', () => {
+  for (const rel of ['src/wallpaper-shader.js', 'src_mobile/wallpaper-shader.js']) {
+    const code = readText(rel);
+    assert.ok(code.includes('window.mintpyWallpaperVideo'), `${rel} must expose window.mintpyWallpaperVideo controller`);
+    assert.ok(code.includes('texture2D(tex, u)'), `${rel} must sample stationary coverUV without time-based UV displacement`);
+    assert.ok(!/texture2D\s*\(\s*tex\s*,\s*clamp\s*\(/.test(code), `${rel} must not distort base artwork UVs with sin/cos waves`);
   }
 });

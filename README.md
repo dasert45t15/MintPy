@@ -4,12 +4,12 @@
 
 # MintPy
 
-### Атмосферный Zen-аудиоплеер для Windows и Android: нативный C++20/WebView2 движок, живые WebGL-обои, аудиореактивные анимации и перенос плейлистов
+### Атмосферный Zen-аудиоплеер для Windows и Android: нативный C++20/WebView2 движок, Dynamic Island, живые WebGL/видео-обои и 10-полосный Hi-Fi эквалайзер
 
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D4?style=flat-square&logo=windows)](../../releases)
 [![Desktop](https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20WebView2-00599C?style=flat-square&logo=cplusplus)](native/CMakeLists.txt)
 [![Android](https://img.shields.io/badge/Android-Java%20Service%20%2B%20IndexedDB-3DDC84?style=flat-square&logo=android)](android/AndroidManifest.xml)
-[![Version](https://img.shields.io/badge/version-6.0.0-emerald?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/version-6.2.0-emerald?style=flat-square)](../../releases)
 [![License](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](LICENSE)
 
 [Скачать релиз](../../releases) · [Возможности](#возможности) · [Архитектура проекта](#архитектура-и-структура-проекта) · [Сборка и тесты](#разработка-и-сборка)
@@ -18,25 +18,25 @@
 
 ---
 
-**MintPy v6.0** — лёгкий модульный аудиоплеер с нулевыми внешними npm-зависимостями: нативный клиент для Windows (`~5 МБ` C++20 + WebView2) и мобильное приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService` и `IndexedDB`). Объединяет локальную фонотеку, мгновенный онлайн-поток с YouTube, импорт плейлистов в один клик из Яндекс Музыки, YouTube и Spotify, караоке-тексты песен (`LRCLIB`), синтезатор звуков природы, живые WebGL-шейдеры и богатую GPU-хореографию интерфейса.
+**MintPy v6.2.0** — лёгкий модульный аудиоплеер с нулевыми внешними `npm`-зависимостями: нативный клиент для Windows (`~5.3 МБ` C++20 + WebView2) и приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService`, офлайн-кэшем и `IndexedDB`). Объединяет локальную фонотеку, музыкальный поиск и волну похожих треков YouTube Music без мусорных роликов, импорт плейлистов, Wi-Fi QR-синхронизацию, 10-полосный Hi-Fi эквалайзер, плавающий Dynamic Island и живые видео/WebGL-обои.
 
 ---
 
 ## Возможности
 
-### 🎵 Звуковой движок и стриминг
-- **Локальная музыка**: поддержка `MP3`, `FLAC`, `OGG`, `M4A` и `WAV` с нативным C++ сканером метаданных и обложек (`native/src/tag_scanner.cpp`).
-- **Устойчивый онлайн-поток**: многоуровневый резолвер (`ANDROID_VR` → `IOS` → `ANDROID` → `WEB_REMIX` → `Piped` / `yt-dlp`) и защищённый локальный loopback-прокси (`127.0.0.1`).
-- **Dual-Deck WebAudio**: бесшовный кроссфейд (`0–12 с`), адаптивная RMS-нормализация громкости и 3-полосный эквалайзер (на Android — аппаратный `Equalizer` в `PlaybackService`).
-- **Перенос плейлистов**: импорт по ссылке из **Яндекс Музыки**, **Spotify** и **YouTube / YouTube Music**, а также двусторонний JSON-бэкап между ПК и Android.
+### 🎵 Звуковой движок, поиск и синхронизация
+- **Локальная музыка**: поддержка `MP3`, `FLAC`, `OGG`, `M4A` и `WAV` с нативным C++ сканером тегов и SHA1-обложек (`native/src/tag_scanner.cpp`).
+- **Устойчивый онлайн-поток и офлайн-кэш**: многоуровневый резолвер (`ANDROID_VR` → `IOS` → `ANDROID` → `WEB_REMIX` → `Piped` / `yt-dlp`), защищённый локальный loopback-прокси (`127.0.0.1`), **прямой поиск по ссылке YouTube / YouTube Music**, точная волна рекомендаций (`WatchNext`) и **офлайн-кэш треков на ПК** (`.m4a` с мгновенным стартом и HTTP `206 Range`).
+- **Dual-Deck WebAudio**: бесшовный кроссфейд (`0–12 с`), RMS-нормализация громкости и **10-полосный Hi-Fi эквалайзер** с пресетами и живой SVG-кривой АЧХ (на Android — аппаратный `Equalizer` в `PlaybackService`).
+- **Перенос плейлистов и Wi-Fi QR-синхронизация**: импорт плейлистов и альбомов из **Яндекс Музыки**, **Spotify** и **YouTube / YouTube Music**, локальный сервер `LanSyncServer` для быстрого обмена библиотекой с телефоном по QR-коду с одноразовым 6-значным PIN и JSON-бэкап.
 
-### ✨ Живая визуальная хореография и темы
-- **6 миров на ПК и 9 тем на Android** (каждая в Dark и Light режимах): *Japanese Zen*, *Parisian Lo-Fi*, *Deep Ocean*, *Synthwave 80s*, *Boreal Forest*, *Glass Aurora* (+ мобильные *Sakura Night*, *Midnight Gold*, *Cyberpunk*).
-- **Живые WebGL-обои** (`wallpaper-shader.js`) и процедурные частицы (`sakura.js`) с параллаксом от курсора на ПК и энергоэффективным рендером на телефоне.
-- **Аудиореактивные и тактильные анимации (`v6.0`)**:
-  - **ПК (`src/ui-fx.js`)**: живой радиальный WebAudio-спектр вокруг виниловой пластинки, интерактивный 3D-наклон карточек со световым бликом, частицы-искры при лайке, рипплы и плавная вуаль смены темы.
-  - **Android (`src_mobile/ui-fx.js`)**: свайп влево/вправо по виниловой сцене и мини-плееру с пружинной физикой для переключения треков, направленные переходы между вкладками, звуковые кольца и touch-рипплы.
-- **Тематический плавающий Mini-Player** на ПК (Always-on-Top, анимированный винил и тонарм, цвета активной темы), **интерактивные питомцы**, **Discord Rich Presence**, **караоке-тексты `LRCLIB`**, **5 слоёв звуков природы** и **таймер сна с плавным затуханием**.
+### ✨ Визуальные миры, Dynamic Island и кастомизация
+- **6 миров на ПК и 9 тем на Android** (в Dark и Light режимах): *Japanese Zen*, *Lo-Fi Chill*, *Deep Ocean*, *Synthwave 80s*, *Forest Zen*, *Glass Aurora* (+ мобильные *Sakura Night*, *Midnight Gold*, *Cyberpunk*).
+- **Коллекционные виниловые диски (`1024×1024`)**: уникальная пластинка для каждой темы с регулировкой прозрачности (`0–100%`) на главном экране.
+- **Живые WebGL-обои и галерея своих фонов**: шейдеры `wallpaper-shader.js`, аппаратное воспроизведение загруженных видео/фото-обоев (`.mp4`, `.webm`, `.jpg`, `.png`, `.webp`, `.gif`) с мини-превью — пользовательские видео продолжают работать независимо от тумблера погодных/световых эффектов.
+- **Читаемость поверх видео-обоев**: 3 уровня выделения кнопок интерфейса, выбор шрифта и настраиваемый цвет текста.
+- **Плавающий Dynamic Island («Мини-островок»)** на ПК: Always-on-Top с VSync-морфингом (`DwmFlush`), стыковка к верхнему или боковым краям, реальный FFT-визуализатор, бегущая строка, опциональное скрытие в полноэкранных играх/видео, глобальная горячая клавиша (`Alt+I`) и автозапуск с Windows (обычное окно / `--start-mini` / `--start-tray`).
+- **Дополнительно**: тактильные анимации (`ui-fx.js`), Discord Rich Presence, караоке-тексты `LRCLIB`, 5 слоёв звуков природы, таймер сна и двуязычный интерфейс (`RU` / `EN`).
 
 ---
 
@@ -44,71 +44,75 @@
 
 Готовые сборки на странице [Releases](../../releases):
 
-- **`MintPy-Setup-v6.0.0.exe`** — компактный установщик Windows x64 (`~14 МБ`).
-- **`MintPy-Portable-v6.0.0-win64.zip`** — портативная версия для Windows x64 без установки.
-- **`MintPy-v6.0.0.apk`** — подписанный APK для Android 7.0+ (`~2.5 МБ`, схемы подписи `v2/v3`).
+- **`MintPy-Setup.exe`** — компактный установщик Windows x64.
+- **`MintPy-Portable-v6.2.0-win64.zip`** — портативная версия для Windows x64 без установки.
+- **`MintPy-v6.2.0.apk`** — подписанный APK для Android 7.0+ (схемы подписи `v2/v3`).
 
 ---
 
 ## Архитектура и структура проекта
 
-Весь проект разделён на небольшие изолированные модули с **единым источником версии** в [`package.json`](package.json):
+Проект разделён на компактные модули без внешних `npm`-зависимостей, с единым источником версии в [`package.json`](package.json):
 
 ```text
 mintpy/
-├── native/                 # Нативный Windows-клиент (C++20, Win32, WebView2, WinHTTP, Winsock2)
-│   ├── include/            # Заголовки и JS-мост WebView2 (js_bridge.h)
-│   ├── src/                # main.cpp, http_client.cpp, audio_proxy.cpp, data_store.cpp, tag_scanner.cpp, discord_ipc.cpp
-│   └── res/                # Иконка приложения (относительный путь)
-├── android/                # Чистый Android-проект (Java + XML, без генерации из строк)
-│   ├── AndroidManifest.xml # Манифест (версия подставляется автоматически при сборке)
-│   ├── res/values/         # Строки и системная тема
-│   └── java/com/mintpy/app/# MainActivity.java, PlaybackService.java, LocalAudioProxy.java
-├── shared/                 # Общие модули без дублирования (ПК + Android + Node-тесты)
-│   ├── utils.js            # Версия, экранирование, парсер LRC, роутер плейлистов, парсер поиска
-│   ├── lyrics.js           # Синхронизированные караоке-тексты LRCLIB
-│   ├── ambient.js          # WebAudio-синтезатор 5 природных слоёв
-│   └── sleep-timer.js      # Таймер сна с плавным затуханием громкости
-├── src/                    # Десктопный фронтенд
-│   ├── css/                # Модульные стили: base.css, themes.css, features.css, mini-player.css, animations.css
-│   ├── themes-config.js    # Палитры и локализованные фразы 6 миров
-│   ├── ui-fx.js            # Радиальный спектр винила, 3D-наклон, искры и переходы
-│   ├── wallpaper-shader.js # WebGL-шейдеры живых обоев ПК
-│   ├── pets.js / sakura.js # Компаньоны и частицы
-│   └── main.js             # Контроллер десктопного плеера
-├── src_mobile/             # Мобильный фронтенд (оптимизирован под сенсорные экраны)
-│   ├── css/                # Модульные стили: base.css, themes.css, player.css, animations.css
-│   ├── bridge/             # storage.js (IndexedDB), youtube.js, importers.js, mobile-bridge.js
-│   ├── themes-config.js    # Конфигурация 9 мобильных тем и пресетов эквалайзера
-│   ├── ui-fx.js            # Жесты свайпа треков, тач-рипплы и переходы вкладок
-│   └── main.js             # Контроллер мобильного плеера
-├── scripts/                # Скрипты проверки и сборки (build-cpp, build-installer, build-android-apk, build-all)
-└── tests/                  # Автотесты целостности архитектуры, путей, CSS-ассетов и общих модулей
+├── native/                     # Нативный Windows-хост (C++20, Win32, WebView2, WinHTTP, Winsock2)
+│   ├── include/                # Заголовки, JS-мост (js_bridge.h), MiniIslandController, LanSyncServer
+│   ├── src/                    # main.cpp, mini_island.cpp, lan_sync.cpp, http_client.cpp,
+│   │                           # audio_proxy.cpp, data_store.cpp, tag_scanner.cpp, discord_ipc.cpp
+│   └── res/                    # Ресурсы и иконка приложения
+├── android/                    # Standalone Android-проект (Java + XML)
+│   ├── AndroidManifest.xml     # Манифест (версия подставляется при сборке)
+│   ├── res/values/             # Строки и системная тема
+│   └── java/com/mintpy/app/    # MainActivity.java, PlaybackService.java, LocalAudioProxy.java
+├── shared/                     # Общие модули для ПК, Android и Node-тестов
+│   ├── utils.js                # Версия, экранирование, парсер LRC, роутер импорта, парсер поиска
+│   ├── eq.js                   # 10-полосный эквалайзер и пресеты (MintPyEQ)
+│   ├── lyrics.js               # Синхронизированные тексты LRCLIB
+│   ├── ambient.js              # WebAudio-синтезатор звуков природы
+│   └── sleep-timer.js          # Таймер сна с плавным затуханием
+├── src/                        # Десктопный фронтенд
+│   ├── css/                    # base.css, themes.css, features.css, mini-player.css, animations.css
+│   ├── i18n.js                 # Локализация RU / EN
+│   ├── themes-config.js        # Палитры и фразы 6 миров
+│   ├── mini-island.js          # Контроллер Dynamic Island (FFT, marquee, жесты)
+│   ├── qr-mini.js              # Автономный QR-генератор на canvas
+│   ├── ui-fx.js                # Микро-хореография, искры и рипплы
+│   ├── wallpaper-shader.js     # WebGL-шейдеры и двухдековый видеоплеер обоев
+│   ├── sakura.js               # Атмосферные частицы
+│   └── main.js                 # Контроллер десктопного плеера
+├── src_mobile/                 # Мобильный фронтенд для Android WebView
+│   ├── css/                    # base.css, themes.css, player.css, animations.css
+│   ├── bridge/                 # storage.js (IndexedDB), youtube.js, importers.js, mobile-bridge.js
+│   ├── themes-config.js        # Конфигурация мобильных тем и пресетов
+│   ├── ui-fx.js                # Свайп треков и тач-эффекты
+│   ├── wallpaper-shader.js     # Шейдеры и пользовательские обои
+│   └── main.js                 # Контроллер мобильного плеера
+├── scripts/                    # check-syntax.js, build-cpp.ps1, build-installer.ps1, build-android-apk.py
+└── tests/                      # Тесты архитектуры, CSS-лимита, путей и общих модулей
 ```
 
 ---
 
 ## Разработка и сборка
 
-Внешние `npm`-пакеты не требуются (`node_modules` отсутствует). Для проверки и полной сборки:
+Внешние `npm`-пакеты не требуются (`node_modules` отсутствует). Основные команды:
 
 ```powershell
 # Проверка синтаксиса всех JS-модулей
 npm run check
 
-# Запуск архитектурных и модульных тестов (проверяет все ссылки HTML/CSS, пути и парсеры)
+# Запуск архитектурных и модульных тестов
 npm test
 
 # Сборка отдельных платформ
 npm run build:native      # -> releases/MintPy-Native.exe
-npm run build:installer   # -> releases/MintPy-Setup.exe + MintPy-Portable-v6.0.0-win64.zip
-npm run build:apk         # -> releases/MintPy-v6.0.0.apk
+npm run build:installer   # -> releases/MintPy-Setup.exe + releases/MintPy-Portable-v6.2.0-win64.zip
+npm run build:apk         # -> releases/MintPy-v6.2.0.apk
 
-# Полная проверка + сборка всех релизов одной командой
+# Полная проверка и сборка всех релизов одной командой
 npm run build:all
 ```
-
-> Чтобы выпустить новую версию, достаточно поменять поле `"version"` **только в одном файле [`package.json`](package.json)** и скорректировать бейдж в `README.md` — все установщики, архивы и Android `AndroidManifest.xml` подхватят её автоматически, а старые сборки в `releases/` очистятся сами.
 
 ---
 

@@ -9,6 +9,7 @@ tools/
 build_android/
 *.docx
 PROJECT_DOSSIER.md
+PROJECT_MAP.md
 GEMINI.md
 ROADMAP.md
 scripts/generate_project_doc.py

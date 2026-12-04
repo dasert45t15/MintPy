@@ -3,7 +3,7 @@
 
 !define PRODUCT_NAME "MintPy"
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "6.0.0"
+  !define PRODUCT_VERSION "6.2.0"
 !endif
 !define PRODUCT_PUBLISHER "Dasert"
 !define PRODUCT_WEB_SITE "https://github.com/dasert45t15/MintPy"

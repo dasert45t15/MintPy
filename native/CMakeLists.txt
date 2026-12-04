@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(MintPy-Native WIN32
   src/main.cpp
+  src/mini_island.cpp
+  src/lan_sync.cpp
   src/http_client.cpp
   src/tag_scanner.cpp
   src/audio_proxy.cpp
@@ -21,7 +23,7 @@ target_include_directories(MintPy-Native PRIVATE
 )
 
 target_link_libraries(MintPy-Native PRIVATE
-  winhttp ws2_32 bcrypt crypt32 gdiplus ole32 oleaut32 shell32 shlwapi uuid dwmapi user32 gdi32
+  winhttp ws2_32 bcrypt crypt32 gdiplus ole32 oleaut32 shell32 shlwapi uuid dwmapi user32 gdi32 advapi32
 )
 
 if (MINGW)

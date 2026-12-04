@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -39,8 +40,12 @@ class HttpClient {
       const std::string& user_agent = "",
       const std::string& method = "GET");
 
-  // Fast YouTube Innertube Search
-  static nlohmann::json youtube_search(const std::string& query, int max_results = 20);
+  // Fast YouTube Music Search (WEB_REMIX Songs/Videos + direct URL lookup + spam filter)
+  static nlohmann::json youtube_search(const std::string& query, int max_results = 24);
+  static nlohmann::json youtube_lookup_video(const std::string& video_id);
+
+  // Genuine Music-only related tracks for smart recommendations & auto-queue
+  static nlohmann::json youtube_related(const std::string& video_id, int max_results = 16);
 
   // Thread-safe single-flight cached YouTube stream resolver (yt-dlp -> Innertube fallback)
   static ResolvedStream resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path = L"");
@@ -54,6 +59,12 @@ class HttpClient {
 
   // Run yt-dlp process silently if needed as fallback
   static std::string run_ytdlp(const std::wstring& ytdlp_path, const std::vector<std::wstring>& args, int timeout_ms = 20000);
+
+  // Download a binary file following HTTPS redirects atomically (used for one-click yt-dlp update)
+  static bool download_file(const std::string& url, const std::filesystem::path& dest_path, int timeout_ms = 90000);
+
+  // Check latest GitHub release version against current_version
+  static nlohmann::json check_github_release(const std::string& current_version);
 };
 
 }  // namespace mintpy

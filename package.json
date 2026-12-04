@@ -1,6 +1,6 @@
 {
   "name": "mintpy",
-  "version": "6.0.0",
+  "version": "6.2.0",
   "description": "Atmospheric Zen audio player for Windows (Native C++20/WebView2) and Android",
   "author": "Dasert (Ivan)",
   "license": "MIT",

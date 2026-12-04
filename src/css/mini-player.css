@@ -1,469 +1,559 @@
-/* MintPy v6.0.0 — Desktop mini-player.css */
-/* ==================== MINI-PLAYER FLOATING WIDGET ==================== */
+/* MintPy v6.2.0 — Desktop Dynamic Island (mini-player.css) */
+/* ==================== DYNAMIC ISLAND TRANSITIONS ==================== */
 .mini-player-widget {
   display: none;
 }
 
-body.mini-mode {
-  overflow: hidden !important;
-  background: transparent !important;
+body.mini-entering #app > .titlebar,
+body.mini-entering #app > .grid,
+body.mini-entering #sakura-canvas {
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
+  transition: opacity 90ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-body.mini-mode #app,
-body.mini-mode #mintpy-setup-overlay,
-body.mini-mode #mintpy-dropzone-overlay,
-body.mini-mode #ambientOverlay,
-body.mini-mode #ambientBackdrop,
-body.mini-mode #sakuraCanvas {
+body.mini-morphing #app > .titlebar,
+body.mini-morphing #app > .grid,
+body.mini-morphing #sakura-canvas {
+  display: none;
+}
+
+body.mini-exiting .island-expanded-body,
+body.mini-exiting .island-peek-bar,
+body.mini-exiting-morph .island-expanded-body,
+body.mini-exiting-morph .island-peek-bar {
+  opacity: 0;
+  transform: scale(0.95);
+  pointer-events: none;
+  transition: opacity 80ms ease, transform 90ms ease;
+}
+
+body.island-enter-pop .island-expanded-body {
+  animation: islandControlsReveal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+body.mini-restored-anim #app > .grid,
+body.mini-restored-anim #app > .titlebar {
+  animation: mainAppReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes islandControlsReveal {
+  0% { opacity: 0; transform: scale(0.92) translateY(-4px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes mainAppReveal {
+  0% { opacity: 0; transform: scale(0.965); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ==================== MINI-MODE CANVAS & WALLPAPER PASSTHROUGH ==================== */
+body.mini-mode {
+  overflow: hidden !important;
+  background: transparent;
+}
+
+body.mini-mode #app {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background-color: transparent;
+  pointer-events: none;
+}
+
+body.mini-mode #app > .titlebar,
+body.mini-mode #app > .grid,
+body.mini-mode #sakura-canvas,
+body.mini-mode #mintpy-dropzone-overlay {
   display: none !important;
 }
 
-body.mini-mode .mini-player-widget {
-  /* Mini-Player Theme Tokens (defaults follow Zen Dark & --red accent) */
-  --mp-accent: var(--red, #a5202d);
-  --mp-accent-2: color-mix(in srgb, var(--red, #a5202d) 62%, #ffffff);
-  --mp-accent-dark: color-mix(in srgb, var(--red, #a5202d) 52%, #000000);
-  --mp-accent-glow: color-mix(in srgb, var(--red, #a5202d) 46%, transparent);
-  --mp-accent-soft: color-mix(in srgb, var(--red, #a5202d) 14%, transparent);
-  --mp-bg-base: #121417;
-  --mp-bg-grad: linear-gradient(175deg, rgba(22, 25, 29, 0.86) 0%, rgba(14, 16, 19, 0.92) 55%, rgba(9, 10, 12, 0.96) 100%);
-  --mp-bg-img: url("../../assets/themes/zen-dark-bg.jpg");
-  --mp-border: color-mix(in srgb, var(--mp-accent) 34%, transparent);
-  --mp-border-top: color-mix(in srgb, var(--mp-accent-2) 50%, transparent);
-  --mp-text: #f3efe6;
-  --mp-muted: #a6a095;
-  --mp-topbar-line: rgba(255, 255, 255, 0.07);
-  --mp-wb-bg: linear-gradient(180deg, #252a2f 0%, #15181b 100%);
-  --mp-wb-hover: linear-gradient(180deg, #323841 0%, #1f2328 100%);
-  --mp-wb-text: #a6b0be;
-  --mp-btn-bg: linear-gradient(180deg, #272c32 0%, #17191d 100%);
-  --mp-btn-hover: linear-gradient(180deg, #353b44 0%, #202429 100%);
-  --mp-btn-text: #cbd5e1;
-  --mp-btn-border: rgba(255, 255, 255, 0.14);
-  --mp-play-bg: radial-gradient(circle at 35% 30%, var(--mp-accent-2) 0%, var(--mp-accent) 56%, var(--mp-accent-dark) 100%);
-  --mp-play-text: #ffffff;
-  --mp-play-border: color-mix(in srgb, var(--mp-accent-2) 85%, #ffffff);
-  --mp-pill-bg: linear-gradient(180deg, rgba(34, 38, 43, 0.88) 0%, rgba(20, 22, 25, 0.92) 100%);
-  --mp-pill-hover: linear-gradient(180deg, rgba(45, 51, 58, 0.95) 0%, rgba(26, 30, 34, 0.96) 100%);
-  --mp-track-bg: rgba(0, 0, 0, 0.5);
-  --mp-scrubber-bg: rgba(255, 255, 255, 0.1);
-  --mp-badge-text: var(--mp-accent-2);
-
-  display: flex !important;
-  flex-direction: column;
+body.mini-mode #bg-shader-canvas,
+body.mini-mode #bg-video-stage {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
-  box-sizing: border-box;
-  background-color: var(--mp-bg-base);
-  background-image:
-    radial-gradient(circle at 18% 50%, var(--mp-accent-soft) 0%, transparent 65%),
-    var(--mp-bg-grad),
-    var(--mp-bg-img);
-  background-size: auto, auto, cover;
-  background-position: center;
-  border: 1px solid var(--mp-border);
-  border-top: 1px solid var(--mp-border-top);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.45);
-  border-radius: 8px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
-    0 12px 36px rgba(0, 0, 0, 0.65);
-  user-select: none;
-  z-index: 100000;
-  padding: 8px 14px 7px 14px;
-  justify-content: space-between;
-  overflow: hidden;
-  transition: all 0.24s var(--ios-spring);
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  transform-origin: 50% 0%;
+  transform: translateY(0) scale(1);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
 }
 
-/* Background Atmosphere & Ambient Artwork Blur */
-.mini-ambient-glow {
+body.mini-mode.island-is-peek.island-dock-top #bg-shader-canvas,
+body.mini-mode.island-is-peek.island-dock-top #bg-video-stage {
+  transform: translateY(-13px) scale(0.54);
+  opacity: 0.86;
+}
+
+body.mini-mode.island-is-peek.island-dock-left #bg-shader-canvas,
+body.mini-mode.island-is-peek.island-dock-left #bg-video-stage,
+body.mini-mode.island-is-peek.island-dock-right #bg-shader-canvas,
+body.mini-mode.island-is-peek.island-dock-right #bg-video-stage {
+  opacity: 0;
+}
+
+/* ==================== ISLAND ROOT & THEME TOKENS ==================== */
+body.mini-mode .mini-player-widget {
+  --mp-accent: var(--red, #a5202d);
+  --mp-accent-2: color-mix(in srgb, var(--red, #a5202d) 62%, #ffffff);
+  --mp-accent-dark: color-mix(in srgb, var(--red, #a5202d) 54%, #000000);
+  --mp-accent-glow: color-mix(in srgb, var(--red, #a5202d) 48%, transparent);
+  --mp-accent-soft: color-mix(in srgb, var(--red, #a5202d) 16%, transparent);
+  --mp-scrim: linear-gradient(175deg, rgba(16, 18, 22, 0.56) 0%, rgba(10, 12, 15, 0.72) 100%);
+  --mp-border: color-mix(in srgb, var(--mp-accent-2) 38%, rgba(255, 255, 255, 0.16));
+  --mp-text: #f6f2ea;
+  --mp-muted: #b9b2a8;
+  --mp-btn-bg: rgba(255, 255, 255, 0.08);
+  --mp-btn-hover: rgba(255, 255, 255, 0.17);
+  --mp-btn-border: rgba(255, 255, 255, 0.16);
+  --mp-play-bg: radial-gradient(circle at 35% 30%, var(--mp-accent-2) 0%, var(--mp-accent) 60%, var(--mp-accent-dark) 100%);
+  --mp-pill-bg: rgba(0, 0, 0, 0.34);
+  --mp-pill-hover: rgba(0, 0, 0, 0.5);
+  --mp-track-bg: rgba(255, 255, 255, 0.16);
+
+  display: block !important;
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  background: transparent;
+  user-select: none;
+  pointer-events: auto;
+}
+
+/* ==================== FIXED-SIZE ISLAND SHELL (WIN32 CLIPS HWND) ==================== */
+.island-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--mp-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.island-glass-tint {
   position: absolute;
-  inset: -20px;
+  inset: 0;
+  background:
+    radial-gradient(circle at 18% 45%, var(--mp-accent-soft) 0%, transparent 62%),
+    var(--mp-scrim);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.island-ambient-glow {
+  position: absolute;
+  inset: -24px;
   background-size: cover;
   background-position: center;
-  filter: blur(38px) saturate(1.8) brightness(0.85);
-  opacity: 0.22;
+  filter: blur(28px) saturate(1.65);
+  opacity: 0.24;
   mix-blend-mode: screen;
   pointer-events: none;
   z-index: 0;
-  transition: opacity 0.6s ease, background-image 0.6s ease;
+  transition: opacity 0.4s ease;
 }
 
-body.is-playing .mini-ambient-glow {
-  opacity: 0.34;
-  animation: miniGlowBreathe 5s ease-in-out infinite;
+body.is-playing .island-ambient-glow {
+  opacity: 0.36;
 }
 
-@keyframes miniGlowBreathe {
-  0%, 100% { transform: scale(1); opacity: 0.28; }
-  50% { transform: scale(1.06); opacity: 0.4; }
-}
-
-.mini-zen-wave-art {
+/* ==================== PEEK TAB STATE (ALIGNED TO CLIPPED HWND VIEWPORT) ==================== */
+.island-peek-bar {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  overflow: hidden;
-}
-
-.mini-zen-wave-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.mini-topbar {
+  left: calc(50% - 108px);
+  top: 0;
+  width: 216px;
+  height: 36px;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  -webkit-app-region: drag;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--mp-topbar-line);
-  position: relative;
-  z-index: 2;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--mp-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.94);
+  transition: opacity 150ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  cursor: pointer;
 }
 
-.mini-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--mp-text);
-  letter-spacing: 0.8px;
+.mini-player-widget.island-peek .island-peek-bar {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
 }
 
-.mini-leaf-badge {
-  width: 16px;
-  height: 16px;
-  display: block;
-  filter: drop-shadow(0 0 6px var(--mp-accent-glow));
-}
-
-.mini-visualizer {
-  display: flex;
-  align-items: flex-end;
-  gap: 2.5px;
-  height: 12px;
-  margin-left: 6px;
-  padding-bottom: 1px;
-}
-
-.mini-visualizer .bar {
-  width: 2.5px;
-  background: linear-gradient(180deg, var(--mp-accent-2), var(--mp-accent));
-  border-radius: 9999px;
-  height: 3px;
-  box-shadow: 0 0 6px var(--mp-accent-glow);
-  transition: height 0.18s ease;
-}
-
-body.is-playing .mini-visualizer .bar-1 { animation: miniEq 0.65s ease-in-out infinite alternate; }
-body.is-playing .mini-visualizer .bar-2 { animation: miniEq 0.48s ease-in-out 0.15s infinite alternate; }
-body.is-playing .mini-visualizer .bar-3 { animation: miniEq 0.58s ease-in-out 0.35s infinite alternate; }
-body.is-playing .mini-visualizer .bar-4 { animation: miniEq 0.75s ease-in-out 0.1s infinite alternate; }
-
-@keyframes miniEq {
-  0% { height: 3px; opacity: 0.6; }
-  100% { height: 11px; opacity: 1; }
-}
-
-.mini-win-actions {
-  display: flex;
-  align-items: center;
+.mini-player-widget.island-edge-left .island-peek-bar {
+  left: 0;
+  top: calc(50% - 46px);
+  width: 36px;
+  height: 92px;
+  flex-direction: column;
+  padding: 10px 4px;
   gap: 5px;
-  -webkit-app-region: no-drag;
 }
 
-.mini-wb {
+.mini-player-widget.island-edge-right .island-peek-bar {
+  left: calc(100% - 36px);
+  top: calc(50% - 46px);
+  width: 36px;
+  height: 92px;
+  flex-direction: column;
+  padding: 10px 4px;
+  gap: 5px;
+}
+
+.island-peek-art-wrap {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--mp-btn-border);
-  background: var(--mp-wb-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 2px 6px rgba(0, 0, 0, 0.35);
-  color: var(--mp-wb-text);
+  overflow: hidden;
+  border: 1px solid var(--mp-border);
+  box-shadow: 0 0 8px var(--mp-accent-glow);
+  flex-shrink: 0;
+}
+
+.island-peek-logo {
+  display: none;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px var(--mp-accent-glow));
+}
+
+.island-side-accent {
+  display: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5px;
+  height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--mp-accent-2), var(--mp-accent));
+  opacity: 0.72;
+  transition: opacity 0.25s ease, height 0.25s ease;
+}
+
+body.is-playing .island-side-accent {
+  opacity: 1;
+  height: 34px;
+  box-shadow: 0 0 8px var(--mp-accent-glow);
+}
+
+.mini-player-widget.island-edge-top.island-peek .island-peek-bar {
+  background: linear-gradient(180deg, rgba(10, 12, 16, 0.36) 0%, rgba(10, 12, 16, 0.54) 100%);
+}
+
+.mini-player-widget.island-edge-left .island-peek-bar,
+.mini-player-widget.island-edge-right .island-peek-bar {
+  background:
+    radial-gradient(circle at 50% 22%, var(--mp-accent-soft) 0%, transparent 68%),
+    linear-gradient(180deg, rgba(16, 19, 25, 0.96) 0%, rgba(9, 11, 16, 0.98) 100%);
+}
+
+:root[data-theme="light"] .mini-player-widget.island-edge-left .island-peek-bar,
+:root[data-theme="light"] .mini-player-widget.island-edge-right .island-peek-bar {
+  background:
+    radial-gradient(circle at 50% 22%, var(--mp-accent-soft) 0%, transparent 68%),
+    linear-gradient(180deg, rgba(248, 244, 236, 0.96) 0%, rgba(232, 224, 210, 0.98) 100%);
+}
+
+.mini-player-widget.island-edge-left .island-peek-art-wrap,
+.mini-player-widget.island-edge-right .island-peek-art-wrap {
+  display: none;
+}
+
+.mini-player-widget.island-edge-left .island-peek-logo,
+.mini-player-widget.island-edge-right .island-peek-logo {
+  display: block;
+}
+
+.mini-player-widget.island-edge-left .island-side-accent {
+  display: block;
+  left: 1px;
+}
+
+.mini-player-widget.island-edge-right .island-side-accent {
+  display: block;
+  right: 1px;
+}
+
+.island-peek-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  animation: islandSpin 6s linear infinite;
+  animation-play-state: paused;
+}
+
+body.is-playing .island-peek-art {
+  animation-play-state: running;
+}
+
+.island-peek-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mp-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.island-peek-arrow {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--mp-muted);
+  flex-shrink: 0;
+  transition: transform 200ms ease, color 160ms ease;
+}
+
+.island-peek-arrow svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mini-player-widget.island-edge-left .island-peek-title,
+.mini-player-widget.island-edge-right .island-peek-title {
+  display: none;
+}
+
+.mini-player-widget.island-edge-left .island-peek-arrow {
+  transform: rotate(-90deg);
+}
+
+.mini-player-widget.island-edge-right .island-peek-arrow {
+  transform: rotate(90deg);
+}
+
+/* ==================== EXPANDED ISLAND BODY ==================== */
+.island-expanded-body {
+  position: relative;
+  z-index: 4;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 13px 7px;
+  opacity: 0;
+  transform: scale(0.95);
+  pointer-events: none;
+  transition: opacity 170ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mini-player-widget.island-expanded .island-expanded-body {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.island-topbar {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.island-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-brand-logo {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 6px var(--mp-accent-glow));
+}
+
+.island-brand-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--mp-text);
+}
+
+.island-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.island-eq .bar {
+  width: 2.5px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--mp-accent-2), var(--mp-accent));
+  box-shadow: 0 0 5px var(--mp-accent-glow);
+}
+
+body.is-playing .island-eq .bar-1 { animation: islandEq 0.62s ease-in-out infinite alternate; }
+body.is-playing .island-eq .bar-2 { animation: islandEq 0.45s ease-in-out 0.14s infinite alternate; }
+body.is-playing .island-eq .bar-3 { animation: islandEq 0.56s ease-in-out 0.3s infinite alternate; }
+body.is-playing .island-eq .bar-4 { animation: islandEq 0.72s ease-in-out 0.08s infinite alternate; }
+
+body.is-playing .island-eq.eq-live .bar {
+  animation: none;
+  transition: height 65ms linear;
+}
+
+.is-marquee .marquee-inner {
+  display: inline-block;
+  animation: islandMarquee 8.5s ease-in-out infinite;
+}
+
+@keyframes islandMarquee {
+  0%, 18% { transform: translateX(0); }
+  50%, 68% { transform: translateX(var(--marquee-dist, -24px)); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes islandEq {
+  0% { height: 3px; opacity: 0.65; }
+  100% { height: 11px; opacity: 1; }
+}
+
+@keyframes islandSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.island-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.island-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1px solid var(--mp-btn-border);
+  background: var(--mp-btn-bg);
+  color: var(--mp-muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
   cursor: pointer;
-  transition: all 0.18s var(--ios-spring);
+  transition: transform 0.18s var(--ios-spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
-.mini-wb:hover {
-  background: var(--mp-wb-hover);
-  border-color: var(--mp-accent);
-  color: var(--mp-accent-2);
-  transform: translateY(-1px);
-}
-
-.mini-wb:active {
-  background: #111316;
-  transform: translateY(1px) scale(0.92);
-}
-
-.mini-wb.close:hover {
-  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
-  border-color: rgba(255, 255, 255, 0.35);
-  color: #ffffff;
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.6);
-}
-
-.mini-wb .ico {
+.island-btn .ico {
   width: 11px;
   height: 11px;
 }
 
-.mini-body {
+.island-btn:hover {
+  background: var(--mp-btn-hover);
+  border-color: var(--mp-accent);
+  color: var(--mp-accent-2);
+  transform: scale(1.08);
+}
+
+.island-btn.close:hover {
+  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+}
+
+/* ==================== TRACK ART & META ==================== */
+.island-main {
   display: flex;
   align-items: center;
-  gap: 14px;
-  flex: 1;
+  gap: 11px;
   min-height: 0;
-  -webkit-app-region: drag;
-  padding: 3px 0 1px;
-  position: relative;
-  z-index: 2;
 }
 
-/* ============================================================
-   TURNTABLE STAGE (CONCEPT 2 HERO ELEMENT)
-   Clean deck mounting with zero boxy frames
-   ============================================================ */
-.mini-turntable-stage {
+.island-art-btn {
   position: relative;
-  width: 82px;
-  height: 76px;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
   flex-shrink: 0;
-  -webkit-app-region: no-drag;
-}
-
-/* Plinth is transparent to eliminate any boxy borders */
-.mini-turntable-plinth {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  overflow: visible;
-}
-
-/* Platter Well & Rotating Disc */
-.mini-platter {
-  position: relative;
-  width: 66px;
-  height: 66px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 45% 45%, #242930 0%, #121417 75%, #08090a 100%);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.9),
-    0 0 0 1px var(--mp-border),
-    0 3px 12px rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
-  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  transition: transform 0.2s var(--ios-spring);
 }
 
-.mini-platter-disc {
-  position: relative;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  background: 
-    repeating-radial-gradient(
-      circle at center,
-      #0e1012 0px,
-      #0e1012 2px,
-      #1b1e22 2.5px,
-      #0a0b0d 3px,
-      #14171a 4px
-    );
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 3px 10px rgba(0, 0, 0, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: miniTurntableSpin 4s linear infinite;
-  animation-play-state: paused;
+.island-art-btn:hover {
+  transform: scale(1.05);
 }
 
-/* Vinyl dynamic light reflection */
-.mini-disc-sheen {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 45deg,
-    var(--mp-accent-soft) 0deg,
-    transparent 50deg,
-    rgba(255, 255, 255, 0.12) 110deg,
-    transparent 160deg,
-    var(--mp-accent-soft) 220deg,
-    transparent 280deg,
-    rgba(255, 255, 255, 0.1) 340deg,
-    var(--mp-accent-soft) 360deg
-  );
-  pointer-events: none;
-  mix-blend-mode: screen;
+.island-art-btn:active {
+  transform: scale(0.95);
 }
 
-/* Vinyl label & Album Art */
-.mini-disc-label-wrap {
-  position: relative;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 1.5px solid var(--mp-accent);
-  box-shadow: 0 0 0 1px #000, 0 0 8px var(--mp-accent-glow);
-  flex-shrink: 0;
-  z-index: 2;
-}
-
-.mini-disc-label-wrap .mini-cover-art {
+.island-cover {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-/* Heavy Center Clamp / Spindle */
-.mini-disc-clamp {
+.island-cover-ring {
   position: absolute;
-  inset: 9px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff 0%, var(--mp-accent-2) 50%, var(--mp-accent-dark) 100%);
-  border: 1px solid var(--mp-accent-2);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.6);
-  z-index: 3;
-}
-
-/* Rotation during playback */
-body.is-playing .mini-platter-disc {
-  animation-play-state: running;
-}
-
-@keyframes miniTurntableSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* ============================================================
-   PRECISION ARTICULATED HI-FI TONEARM ASSEMBLY
-   Millimeter-accurate vector tonearm with rest post and mechanical glide
-   ============================================================ */
-.mini-tonearm-rest {
-  position: absolute;
-  top: 36px;
-  right: 6px;
-  width: 7px;
-  height: 11px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #373c43 0%, #16181b 100%);
-  border: 0.5px solid var(--mp-border);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  inset: 0;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
   pointer-events: none;
 }
 
-.mini-tonearm-rest::after {
-  content: "";
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  right: 1px;
-  height: 2.5px;
-  background: var(--mp-accent);
-  border-radius: 1px;
-}
-
-.mini-tonearm-assembly {
-  position: absolute;
-  top: 4px;
-  right: 2px;
-  width: 32px;
-  height: 54px;
-  pointer-events: none;
-  z-index: 10;
-  transform-origin: 18px 8px;
-  transform: rotate(-14deg);
-  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
-  filter: drop-shadow(1px 3px 5px rgba(0, 0, 0, 0.8));
-}
-
-/* When playing, the tonearm smoothly glides onto the vinyl record */
-body.is-playing .mini-tonearm-assembly {
-  transform: rotate(18deg);
-}
-
-.mini-tonearm-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-/* ============================================================
-   CONTENT COLUMN (METADATA & CONTROLS)
-   ============================================================ */
-.mini-content-col {
+.island-meta-col {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
 
-/* Eyebrow: Hi-Fi badge + Time */
-.mini-meta-eyebrow {
+.island-title-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 2px;
+  gap: 8px;
 }
 
-.mini-hifi-badge {
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
-  text-transform: uppercase;
-  color: var(--mp-badge-text);
-  background: var(--mp-accent-soft);
-  border: 1px solid var(--mp-border);
-  padding: 1px 5px;
-  border-radius: 4px;
-  text-shadow: 0 0 6px var(--mp-accent-glow);
-}
-
-.mini-time {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  color: var(--mp-muted);
-  font-weight: 600;
-  letter-spacing: 0.2px;
-}
-
-.mini-meta {
+.island-title {
+  flex: 1;
   min-width: 0;
-}
-
-.mini-title {
   font-size: 13px;
   font-weight: 700;
   color: var(--mp-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  letter-spacing: -0.2px;
 }
 
-.mini-artist {
+.island-time {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mp-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.island-artist {
   font-size: 11px;
   font-weight: 500;
   color: var(--mp-muted);
@@ -472,123 +562,90 @@ body.is-playing .mini-tonearm-assembly {
   text-overflow: ellipsis;
 }
 
-/* Controls Bar */
-.mini-controls-bar {
+.island-controls {
   display: flex;
   align-items: center;
-  gap: 7px;
-  -webkit-app-region: no-drag;
+  gap: 6px;
   margin-top: 2px;
 }
 
-/* Theme-Aware Precision Buttons */
-.mini-ctrl {
-  width: 27px;
-  height: 27px;
+.island-ctrl {
+  width: 25px;
+  height: 25px;
   border-radius: 50%;
   border: 1px solid var(--mp-btn-border);
   background: var(--mp-btn-bg);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.15),
-    0 2px 6px rgba(0, 0, 0, 0.28);
-  color: var(--mp-btn-text);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  color: var(--mp-text);
+  display: grid;
+  place-items: center;
+  padding: 0;
   cursor: pointer;
-  transition: all 0.18s var(--ios-spring);
+  transition: transform 0.18s var(--ios-spring), background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
-.mini-ctrl:hover {
+.island-ctrl .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.island-ctrl:hover {
   background: var(--mp-btn-hover);
   border-color: var(--mp-accent);
   color: var(--mp-accent-2);
   transform: translateY(-1px);
 }
 
-.mini-ctrl:active {
-  filter: brightness(0.92);
-  transform: translateY(1px) scale(0.94);
+.island-ctrl:active {
+  transform: scale(0.92);
 }
 
-/* HERO PLAY BUTTON */
-.mini-ctrl.primary {
-  width: 31px;
-  height: 31px;
+.island-ctrl.primary {
+  width: 29px;
+  height: 29px;
   background: var(--mp-play-bg);
-  border: 1px solid var(--mp-play-border);
-  color: var(--mp-play-text);
-  box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.55),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.35),
-    0 4px 14px var(--mp-accent-glow);
+  border-color: var(--mp-accent-2);
+  color: #ffffff;
+  box-shadow: 0 3px 12px var(--mp-accent-glow);
 }
 
-.mini-ctrl.primary:hover {
-  filter: brightness(1.1);
-  box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.65),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.3),
-    0 5px 20px var(--mp-accent-glow);
-  transform: translateY(-1px) scale(1.06);
+.island-ctrl.primary .ico {
+  width: 14px;
+  height: 14px;
 }
 
-.mini-ctrl.primary:active {
-  transform: translateY(1px) scale(0.94);
+.island-ctrl.fav.faved {
+  color: var(--mp-accent-2);
+  border-color: var(--mp-accent);
+  background: var(--mp-accent-soft);
 }
 
-.mini-ctrl .ico {
-  width: 13px;
-  height: 13px;
-}
-
-.mini-ctrl.primary .ico {
-  width: 15px;
-  height: 15px;
-}
-
-/* ============================================================
-   PRECISION THEME-MATCHED VOLUME PILL
-   ============================================================ */
-.mini-vol-pill {
+.island-vol-pill {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 5px;
   padding: 3px 8px 3px 6px;
-  border-radius: 9999px;
+  border-radius: 999px;
   background: var(--mp-pill-bg);
   border: 1px solid var(--mp-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 2px 6px rgba(0, 0, 0, 0.25);
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-  transition: all 0.18s var(--ios-spring);
 }
 
-.mini-vol-pill:hover {
+.island-vol-pill:hover {
   background: var(--mp-pill-hover);
   border-color: var(--mp-accent);
-  box-shadow: 0 0 10px var(--mp-accent-soft);
 }
 
-.mini-vol-icon-btn {
+.island-vol-btn {
   background: transparent;
   border: none;
   padding: 0;
+  color: var(--mp-accent-2);
   display: grid;
   place-items: center;
-  color: var(--mp-badge-text);
   cursor: pointer;
-  transition: color 0.15s ease, transform 0.15s ease;
 }
 
-.mini-vol-icon-btn:hover {
-  color: var(--mp-text);
-  transform: scale(1.1);
-}
-
-.mini-vol-icon-btn.is-muted {
+.island-vol-btn.is-muted {
   color: #ef4444;
 }
 
@@ -597,314 +654,231 @@ body.is-playing .mini-tonearm-assembly {
   height: 13px;
 }
 
-.mini-vol-track {
+.island-vol-track {
   position: relative;
   width: 42px;
   height: 4px;
+  border-radius: 999px;
   background: var(--mp-track-bg);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 9999px;
   overflow: hidden;
   cursor: pointer;
 }
 
-.mini-vol-fill {
+.island-vol-fill {
   height: 100%;
   width: 30%;
+  border-radius: 999px;
   background: linear-gradient(90deg, var(--mp-accent), var(--mp-accent-2));
-  box-shadow: 0 0 8px var(--mp-accent-glow);
-  border-radius: 9999px;
-  transition: width 0.08s ease;
 }
 
-.mini-vol-val {
-  font-size: 10.5px;
+.island-vol-val {
+  font-size: 10px;
   font-weight: 600;
-  color: var(--mp-badge-text);
+  color: var(--mp-accent-2);
   font-variant-numeric: tabular-nums;
   min-width: 24px;
   text-align: right;
-  letter-spacing: -0.2px;
 }
 
-/* ============================================================
-   BOTTOM SCRUBBER (THEME-MATCHED)
-   ============================================================ */
-.mini-scrubber-track {
+/* ==================== SCRUBBER ==================== */
+.island-scrubber {
   width: 100%;
-  height: 3px;
-  background: var(--mp-scrubber-bg);
-  border-radius: 9999px;
-  cursor: pointer;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--mp-track-bg);
   overflow: hidden;
-  position: relative;
-  margin-top: 3px;
-  -webkit-app-region: no-drag;
-  transition: height 0.15s ease;
-  z-index: 2;
+  cursor: pointer;
+  transition: height 0.16s ease;
 }
 
-.mini-scrubber-track:hover {
-  height: 5px;
+.island-scrubber:hover {
+  height: 6px;
 }
 
-.mini-scrubber-fill {
+.island-scrubber-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, var(--mp-accent) 0%, var(--mp-accent-2) 100%);
-  box-shadow: 0 0 10px var(--mp-accent-glow);
-  border-radius: 9999px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mp-accent), var(--mp-accent-2));
+  box-shadow: 0 0 8px var(--mp-accent-glow);
   transition: width 0.1s linear;
 }
 
-/* ============================================================
-   MINI-PLAYER THEME PALETTES (MATCH MAIN APP STYLE + LIGHT/DARK)
-   ============================================================ */
-/* Zen Light (respects --red user accent) */
+/* ==================== THEME PALETTES FOR ISLAND ==================== */
 :root[data-theme="light"][data-style="zen"] .mini-player-widget {
-  --mp-bg-base: #f4efe6;
-  --mp-bg-img: url("../../assets/themes/zen-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(250, 246, 238, 0.80) 0%, rgba(242, 235, 222, 0.88) 60%, rgba(232, 223, 208, 0.94) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(250, 246, 238, 0.72) 0%, rgba(235, 226, 212, 0.84) 100%);
   --mp-text: #1f1c18;
-  --mp-muted: #6e6357;
-  --mp-topbar-line: rgba(68, 55, 42, 0.12);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(236, 229, 217, 0.8) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #f5efe4 100%);
-  --mp-wb-text: #5a4f44;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(238, 231, 219, 0.84) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #f6efe3 100%);
-  --mp-btn-text: #2a241e;
+  --mp-muted: #5d5349;
+  --mp-btn-bg: rgba(255, 255, 255, 0.65);
+  --mp-btn-hover: rgba(255, 255, 255, 0.9);
   --mp-btn-border: rgba(68, 55, 42, 0.16);
-  --mp-pill-bg: rgba(255, 253, 248, 0.78);
-  --mp-pill-hover: rgba(255, 255, 255, 0.95);
-  --mp-track-bg: rgba(68, 55, 42, 0.18);
-  --mp-scrubber-bg: rgba(68, 55, 42, 0.14);
-  --mp-badge-text: var(--mp-accent);
-  --mp-play-text: #ffffff;
+  --mp-pill-bg: rgba(255, 252, 246, 0.72);
+  --mp-pill-hover: rgba(255, 255, 255, 0.92);
+  --mp-track-bg: rgba(68, 55, 42, 0.16);
 }
 
-/* Lo-Fi Dark */
 :root[data-style="lofi"] .mini-player-widget {
   --mp-accent: #e07a5f;
   --mp-accent-2: #f4c38e;
   --mp-accent-dark: #9c4a34;
-  --mp-accent-glow: rgba(224, 122, 95, 0.45);
-  --mp-accent-soft: rgba(224, 122, 95, 0.16);
-  --mp-bg-base: #1c1713;
-  --mp-bg-img: url("../../assets/themes/lofi-dark-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(32, 24, 18, 0.84) 0%, rgba(24, 18, 13, 0.90) 60%, rgba(16, 12, 9, 0.95) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(28, 20, 15, 0.60) 0%, rgba(18, 13, 10, 0.76) 100%);
   --mp-text: #f5ebd9;
-  --mp-muted: #c2b098;
+  --mp-muted: #cbb9a0;
 }
 
-/* Lo-Fi Light */
 :root[data-theme="light"][data-style="lofi"] .mini-player-widget {
   --mp-accent: #c9664a;
   --mp-accent-2: #e89b6e;
   --mp-accent-dark: #8a3f29;
-  --mp-accent-glow: rgba(201, 102, 74, 0.35);
-  --mp-accent-soft: rgba(201, 102, 74, 0.14);
-  --mp-bg-base: #f6efe4;
-  --mp-bg-img: url("../../assets/themes/lofi-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(248, 239, 224, 0.80) 0%, rgba(238, 225, 204, 0.88) 60%, rgba(226, 210, 186, 0.93) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(248, 239, 224, 0.72) 0%, rgba(232, 217, 195, 0.84) 100%);
   --mp-text: #2e241b;
-  --mp-muted: #7a6856;
-  --mp-topbar-line: rgba(120, 95, 70, 0.15);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 250, 242, 0.9) 0%, rgba(234, 220, 200, 0.85) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #f5ebd9 100%);
-  --mp-wb-text: #6e5946;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 252, 246, 0.92) 0%, rgba(236, 224, 204, 0.84) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #f8f0e2 100%);
-  --mp-btn-text: #3d3229;
-  --mp-btn-border: rgba(120, 95, 70, 0.2);
-  --mp-pill-bg: rgba(255, 250, 242, 0.78);
-  --mp-pill-hover: rgba(255, 252, 248, 0.96);
-  --mp-track-bg: rgba(120, 95, 70, 0.18);
-  --mp-scrubber-bg: rgba(120, 95, 70, 0.15);
-  --mp-badge-text: #b85538;
-  --mp-play-text: #ffffff;
+  --mp-muted: #6c5b4a;
+  --mp-btn-bg: rgba(255, 251, 245, 0.68);
+  --mp-btn-hover: rgba(255, 255, 255, 0.92);
+  --mp-btn-border: rgba(120, 95, 70, 0.18);
+  --mp-pill-bg: rgba(255, 250, 242, 0.75);
+  --mp-pill-hover: rgba(255, 252, 248, 0.94);
+  --mp-track-bg: rgba(120, 95, 70, 0.16);
 }
 
-/* Synthwave Dark */
 :root[data-style="synthwave"] .mini-player-widget {
   --mp-accent: #ff2d95;
   --mp-accent-2: #2de2e6;
   --mp-accent-dark: #931059;
-  --mp-accent-glow: rgba(255, 45, 149, 0.52);
-  --mp-accent-soft: rgba(255, 45, 149, 0.16);
-  --mp-bg-base: #12081c;
-  --mp-bg-img: url("../../assets/themes/synthwave-dark-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(26, 12, 40, 0.76) 0%, rgba(16, 8, 26, 0.86) 60%, rgba(10, 4, 18, 0.93) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(22, 10, 34, 0.56) 0%, rgba(12, 5, 20, 0.74) 100%);
   --mp-text: #f7ebff;
-  --mp-muted: #c2a5e0;
-  --mp-btn-bg: linear-gradient(180deg, rgba(48, 22, 70, 0.9) 0%, rgba(24, 12, 38, 0.92) 100%);
-  --mp-btn-hover: linear-gradient(180deg, rgba(70, 32, 98, 0.95) 0%, rgba(36, 18, 56, 0.95) 100%);
-  --mp-pill-bg: linear-gradient(180deg, rgba(40, 18, 60, 0.86) 0%, rgba(22, 10, 34, 0.92) 100%);
-  --mp-pill-hover: linear-gradient(180deg, rgba(56, 26, 82, 0.94) 0%, rgba(30, 14, 48, 0.96) 100%);
+  --mp-muted: #c7aee4;
 }
 
-/* Synthwave Light (Pastel Vaporwave) */
 :root[data-theme="light"][data-style="synthwave"] .mini-player-widget {
   --mp-accent: #e01b84;
   --mp-accent-2: #00b4d8;
   --mp-accent-dark: #8c0c52;
-  --mp-accent-glow: rgba(224, 27, 132, 0.36);
-  --mp-accent-soft: rgba(224, 27, 132, 0.14);
-  --mp-bg-base: #f5e6f7;
-  --mp-bg-img: url("../../assets/themes/synthwave-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(252, 236, 248, 0.72) 0%, rgba(232, 240, 252, 0.82) 60%, rgba(215, 228, 246, 0.90) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(250, 238, 250, 0.70) 0%, rgba(226, 234, 250, 0.82) 100%);
   --mp-text: #221438;
-  --mp-muted: #5e4b7a;
-  --mp-topbar-line: rgba(140, 30, 120, 0.14);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(236, 226, 248, 0.8) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #f7ebfc 100%);
-  --mp-wb-text: #563e75;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(236, 224, 248, 0.82) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #f5e8fc 100%);
-  --mp-btn-text: #2c1947;
+  --mp-muted: #584574;
+  --mp-btn-bg: rgba(255, 255, 255, 0.68);
+  --mp-btn-hover: rgba(255, 255, 255, 0.92);
   --mp-btn-border: rgba(140, 40, 140, 0.18);
-  --mp-pill-bg: rgba(255, 248, 255, 0.78);
-  --mp-pill-hover: rgba(255, 255, 255, 0.96);
+  --mp-pill-bg: rgba(255, 248, 255, 0.76);
+  --mp-pill-hover: rgba(255, 255, 255, 0.94);
   --mp-track-bg: rgba(80, 40, 110, 0.16);
-  --mp-scrubber-bg: rgba(80, 40, 110, 0.14);
-  --mp-badge-text: #c21870;
-  --mp-play-text: #ffffff;
 }
 
-/* Ocean Dark */
 :root[data-style="ocean"] .mini-player-widget {
   --mp-accent: #00b4d8;
   --mp-accent-2: #7ee8fa;
   --mp-accent-dark: #006680;
-  --mp-accent-glow: rgba(0, 212, 255, 0.48);
-  --mp-accent-soft: rgba(0, 212, 255, 0.15);
-  --mp-bg-base: #000c14;
-  --mp-bg-img: url("../../assets/themes/ocean-dark-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(0, 24, 42, 0.78) 0%, rgba(0, 16, 30, 0.88) 60%, rgba(0, 10, 20, 0.95) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(0, 20, 36, 0.56) 0%, rgba(0, 12, 24, 0.74) 100%);
   --mp-text: #e6f9ff;
-  --mp-muted: #82bccf;
-  --mp-btn-bg: linear-gradient(180deg, rgba(8, 42, 64, 0.9) 0%, rgba(4, 24, 38, 0.92) 100%);
-  --mp-btn-hover: linear-gradient(180deg, rgba(12, 60, 90, 0.95) 0%, rgba(6, 36, 56, 0.95) 100%);
-  --mp-pill-bg: linear-gradient(180deg, rgba(8, 36, 56, 0.88) 0%, rgba(4, 20, 32, 0.92) 100%);
-  --mp-pill-hover: linear-gradient(180deg, rgba(12, 52, 78, 0.95) 0%, rgba(6, 30, 46, 0.96) 100%);
+  --mp-muted: #8ec5d6;
 }
 
-/* Ocean Light */
 :root[data-theme="light"][data-style="ocean"] .mini-player-widget {
   --mp-accent: #0077b6;
   --mp-accent-2: #38bdf8;
   --mp-accent-dark: #004e7a;
-  --mp-accent-glow: rgba(0, 119, 182, 0.35);
-  --mp-accent-soft: rgba(0, 119, 182, 0.14);
-  --mp-bg-base: #e6f7fb;
-  --mp-bg-img: url("../../assets/themes/ocean-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(236, 250, 254, 0.76) 0%, rgba(214, 242, 250, 0.86) 60%, rgba(196, 232, 244, 0.92) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(236, 250, 254, 0.72) 0%, rgba(208, 238, 248, 0.84) 100%);
   --mp-text: #06283d;
   --mp-muted: #2d6682;
-  --mp-topbar-line: rgba(0, 100, 150, 0.14);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(220, 244, 252, 0.82) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #e6f8fd 100%);
-  --mp-wb-text: #1c5a78;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(222, 244, 252, 0.84) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #e4f7fc 100%);
-  --mp-btn-text: #08334d;
+  --mp-btn-bg: rgba(255, 255, 255, 0.68);
+  --mp-btn-hover: rgba(255, 255, 255, 0.92);
   --mp-btn-border: rgba(0, 119, 182, 0.18);
-  --mp-pill-bg: rgba(255, 255, 255, 0.78);
-  --mp-pill-hover: rgba(255, 255, 255, 0.96);
-  --mp-track-bg: rgba(0, 90, 140, 0.18);
-  --mp-scrubber-bg: rgba(0, 90, 140, 0.14);
-  --mp-badge-text: #006699;
-  --mp-play-text: #ffffff;
+  --mp-pill-bg: rgba(255, 255, 255, 0.76);
+  --mp-pill-hover: rgba(255, 255, 255, 0.94);
+  --mp-track-bg: rgba(0, 90, 140, 0.16);
 }
 
-/* Forest Dark */
 :root[data-style="forest"] .mini-player-widget {
   --mp-accent: #52b788;
   --mp-accent-2: #9ef01a;
   --mp-accent-dark: #22543d;
-  --mp-accent-glow: rgba(82, 183, 136, 0.45);
-  --mp-accent-soft: rgba(82, 183, 136, 0.15);
-  --mp-bg-base: #0d1610;
-  --mp-bg-img: url("../../assets/themes/forest-dark-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(16, 28, 20, 0.82) 0%, rgba(12, 20, 15, 0.90) 60%, rgba(8, 13, 10, 0.96) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(14, 24, 17, 0.58) 0%, rgba(9, 15, 11, 0.76) 100%);
   --mp-text: #e8f3ea;
-  --mp-muted: #9eb8a3;
-  --mp-btn-bg: linear-gradient(180deg, rgba(26, 44, 32, 0.9) 0%, rgba(15, 26, 18, 0.92) 100%);
-  --mp-btn-hover: linear-gradient(180deg, rgba(38, 64, 46, 0.95) 0%, rgba(22, 38, 26, 0.95) 100%);
-  --mp-pill-bg: linear-gradient(180deg, rgba(24, 38, 28, 0.88) 0%, rgba(14, 24, 17, 0.92) 100%);
-  --mp-pill-hover: linear-gradient(180deg, rgba(34, 54, 40, 0.95) 0%, rgba(20, 34, 24, 0.96) 100%);
+  --mp-muted: #a3bca8;
 }
 
-/* Forest Light */
 :root[data-theme="light"][data-style="forest"] .mini-player-widget {
   --mp-accent: #2f6b4f;
   --mp-accent-2: #74c69d;
   --mp-accent-dark: #1b4332;
-  --mp-accent-glow: rgba(47, 107, 79, 0.35);
-  --mp-accent-soft: rgba(47, 107, 79, 0.14);
-  --mp-bg-base: #eef4eb;
-  --mp-bg-img: url("../../assets/themes/forest-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(242, 248, 238, 0.78) 0%, rgba(226, 238, 220, 0.86) 60%, rgba(210, 226, 202, 0.92) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(242, 248, 238, 0.72) 0%, rgba(218, 232, 212, 0.84) 100%);
   --mp-text: #1b2a1f;
   --mp-muted: #4b6350;
-  --mp-topbar-line: rgba(45, 80, 50, 0.14);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(224, 236, 218, 0.82) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #ebf5e6 100%);
-  --mp-wb-text: #3a5940;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(226, 238, 220, 0.84) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #eaf5e5 100%);
-  --mp-btn-text: #1f3324;
+  --mp-btn-bg: rgba(255, 255, 255, 0.68);
+  --mp-btn-hover: rgba(255, 255, 255, 0.92);
   --mp-btn-border: rgba(45, 85, 55, 0.18);
-  --mp-pill-bg: rgba(255, 255, 255, 0.78);
-  --mp-pill-hover: rgba(255, 255, 255, 0.96);
-  --mp-track-bg: rgba(40, 75, 48, 0.18);
-  --mp-scrubber-bg: rgba(40, 75, 48, 0.14);
-  --mp-badge-text: #275940;
-  --mp-play-text: #ffffff;
+  --mp-pill-bg: rgba(255, 255, 255, 0.76);
+  --mp-pill-hover: rgba(255, 255, 255, 0.94);
+  --mp-track-bg: rgba(40, 75, 48, 0.16);
 }
 
-/* Aurora Dark */
 :root[data-style="aurora"] .mini-player-widget {
   --mp-accent: #00c9c8;
   --mp-accent-2: #a5a6f6;
   --mp-accent-dark: #2e3880;
-  --mp-accent-glow: rgba(0, 201, 200, 0.45);
-  --mp-accent-soft: rgba(0, 201, 200, 0.15);
-  --mp-bg-base: #0d1220;
-  --mp-bg-img: url("../../assets/themes/aurora-dark-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(16, 22, 42, 0.76) 0%, rgba(12, 16, 32, 0.86) 60%, rgba(8, 10, 22, 0.94) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(14, 18, 36, 0.56) 0%, rgba(8, 11, 24, 0.74) 100%);
   --mp-text: #edf2ff;
-  --mp-muted: #a0b0d8;
-  --mp-btn-bg: linear-gradient(180deg, rgba(26, 34, 60, 0.88) 0%, rgba(16, 20, 38, 0.92) 100%);
-  --mp-btn-hover: linear-gradient(180deg, rgba(38, 48, 84, 0.95) 0%, rgba(22, 28, 52, 0.95) 100%);
-  --mp-pill-bg: linear-gradient(180deg, rgba(24, 32, 56, 0.88) 0%, rgba(14, 18, 34, 0.92) 100%);
-  --mp-pill-hover: linear-gradient(180deg, rgba(34, 44, 76, 0.95) 0%, rgba(20, 26, 48, 0.96) 100%);
+  --mp-muted: #a5b4da;
 }
 
-/* Aurora Light (Frosted Ice) */
 :root[data-theme="light"][data-style="aurora"] .mini-player-widget {
   --mp-accent: #5750d6;
   --mp-accent-2: #00b8c4;
   --mp-accent-dark: #3730a3;
-  --mp-accent-glow: rgba(87, 80, 214, 0.34);
-  --mp-accent-soft: rgba(87, 80, 214, 0.13);
-  --mp-bg-base: #eef3fb;
-  --mp-bg-img: url("../../assets/themes/aurora-light-bg.jpg");
-  --mp-bg-grad: linear-gradient(175deg, rgba(244, 248, 255, 0.76) 0%, rgba(226, 236, 250, 0.86) 60%, rgba(210, 224, 246, 0.92) 100%);
+  --mp-scrim: linear-gradient(175deg, rgba(244, 248, 255, 0.72) 0%, rgba(218, 230, 248, 0.84) 100%);
   --mp-text: #1c243b;
   --mp-muted: #526085;
-  --mp-topbar-line: rgba(70, 85, 135, 0.14);
-  --mp-wb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(228, 236, 250, 0.84) 100%);
-  --mp-wb-hover: linear-gradient(180deg, #ffffff 0%, #eef4ff 100%);
-  --mp-wb-text: #465378;
-  --mp-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(228, 236, 250, 0.85) 100%);
-  --mp-btn-hover: linear-gradient(180deg, #ffffff 0%, #eef4ff 100%);
-  --mp-btn-text: #232c47;
+  --mp-btn-bg: rgba(255, 255, 255, 0.68);
+  --mp-btn-hover: rgba(255, 255, 255, 0.92);
   --mp-btn-border: rgba(80, 95, 145, 0.18);
-  --mp-pill-bg: rgba(255, 255, 255, 0.8);
-  --mp-pill-hover: rgba(255, 255, 255, 0.96);
+  --mp-pill-bg: rgba(255, 255, 255, 0.76);
+  --mp-pill-hover: rgba(255, 255, 255, 0.94);
   --mp-track-bg: rgba(65, 80, 130, 0.16);
-  --mp-scrubber-bg: rgba(65, 80, 130, 0.14);
-  --mp-badge-text: #4c46b8;
-  --mp-play-text: #ffffff;
+}
+
+/* ==================== TRUE-COLOR VIDEO / IMAGE WALLPAPER MODE ==================== */
+:root body.mini-mode.video-wallpaper-active .mini-player-widget,
+:root body.mini-mode.custom-video-bg .mini-player-widget,
+:root[data-theme][data-style] body.mini-mode.video-wallpaper-active .mini-player-widget,
+:root[data-theme][data-style] body.mini-mode.custom-video-bg .mini-player-widget {
+  --mp-text: #ffffff;
+  --mp-muted: rgba(255, 255, 255, 0.8);
+  --mp-border: rgba(255, 255, 255, 0.22);
+  --mp-btn-bg: rgba(0, 0, 0, 0.28);
+  --mp-btn-hover: rgba(0, 0, 0, 0.46);
+  --mp-btn-border: rgba(255, 255, 255, 0.22);
+  --mp-pill-bg: rgba(0, 0, 0, 0.34);
+  --mp-pill-hover: rgba(0, 0, 0, 0.52);
+  --mp-track-bg: rgba(255, 255, 255, 0.22);
+}
+
+body.mini-mode.video-wallpaper-active .island-ambient-glow,
+body.mini-mode.custom-video-bg .island-ambient-glow,
+body.mini-mode.is-playing.video-wallpaper-active .island-ambient-glow,
+body.mini-mode.is-playing.custom-video-bg .island-ambient-glow {
+  opacity: 0;
+}
+
+body.mini-mode.video-wallpaper-active .island-glass-tint,
+body.mini-mode.custom-video-bg .island-glass-tint {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.22) 0%,
+    rgba(0, 0, 0, 0.12) 48%,
+    rgba(0, 0, 0, 0.36) 100%
+  );
+}
+
+body.mini-mode.video-wallpaper-active .island-title,
+body.mini-mode.video-wallpaper-active .island-artist,
+body.mini-mode.video-wallpaper-active .island-time,
+body.mini-mode.video-wallpaper-active .island-brand-name,
+body.mini-mode.video-wallpaper-active .island-peek-title,
+body.mini-mode.custom-video-bg .island-title,
+body.mini-mode.custom-video-bg .island-artist,
+body.mini-mode.custom-video-bg .island-time,
+body.mini-mode.custom-video-bg .island-brand-name,
+body.mini-mode.custom-video-bg .island-peek-title {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
 }

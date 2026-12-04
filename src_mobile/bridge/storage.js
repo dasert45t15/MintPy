@@ -16,7 +16,8 @@
     FAVORITES: 'mintpy_favorites',
     PLAYLISTS: 'mintpy_playlists',
     QUEUE: 'mintpy_queue',
-    LIBRARY: 'mintpy_library'
+    LIBRARY: 'mintpy_library',
+    OFFLINE_META: 'mintpy_offline_meta'
   };
 
   const memCache = new Map();
@@ -72,6 +73,10 @@
         req.onsuccess = (e) => {
           const cursor = e.target.result;
           if (cursor) {
+            if (typeof cursor.key === 'string' && cursor.key.startsWith('blob:')) {
+              cursor.continue();
+              return;
+            }
             if (!pendingWrites.has(cursor.key)) {
               memCache.set(cursor.key, cursor.value);
             }
@@ -181,12 +186,62 @@
     }
   }
 
+  async function putBlob(key, blob) {
+    const db = await openDatabase();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(blob, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async function getBlob(key) {
+    const db = await openDatabase();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function removeBlob(key) {
+    memCache.delete(key);
+    pendingWrites.delete(key);
+    const db = await openDatabase();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
   window.MintPyMobileStorage = {
     KEYS,
     ready: readyPromise,
     getSync,
     getAsync,
     set,
+    putBlob,
+    getBlob,
+    removeBlob,
     flushNow
   };
 })();

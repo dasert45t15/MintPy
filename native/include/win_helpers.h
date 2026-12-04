@@ -54,13 +54,17 @@ inline std::wstring find_ytdlp_exe(const std::filesystem::path& app_root) {
   wchar_t exe_buf[MAX_PATH]{};
   GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
   std::filesystem::path exe_dir = std::filesystem::path(exe_buf).parent_path();
+  std::filesystem::path app_data = get_app_data_dir();
   std::error_code ec;
   for (const auto& cand : {
+           app_data / L"bin" / L"yt-dlp.exe",
            app_root / L"bin" / L"yt-dlp.exe",
            exe_dir / L"bin" / L"yt-dlp.exe",
            exe_dir / L"resources" / L"bin" / L"yt-dlp.exe"
        }) {
-    if (std::filesystem::exists(cand, ec)) return cand.wstring();
+    if (std::filesystem::exists(cand, ec) && std::filesystem::file_size(cand, ec) > 100000) {
+      return cand.wstring();
+    }
   }
   return L"";
 }

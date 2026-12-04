@@ -20,7 +20,6 @@ class DataStore {
 
   nlohmann::json get_settings();
   void save_settings(const nlohmann::json& raw_settings);
-  nlohmann::json complete_setup(const nlohmann::json& options);
 
   nlohmann::json get_library();
   void merge_library_scan(const std::string& folder_utf8, const nlohmann::json& tracks);

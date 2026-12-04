@@ -1,13 +1,35 @@
 // ============================================================================
-// MintPy Mobile Bridge Facade (Non-Blocking Native HTTP, MediaSession & API)
+// MintPy Mobile Bridge Facade (Non-Blocking Native HTTP, MediaSession, Offline & API)
 // ============================================================================
 (function () {
   'use strict';
 
   const Store = window.MintPyMobileStorage;
   const KEYS = Store.KEYS;
+  const WALLPAPER_VIDEO_KEY = 'blob:wallpaper_video';
+  let activeWallpaperBlobUrl = '';
+  const wallpaperBlobCache = new Map();
   const mediaCommandListeners = [];
   const localBlobTracks = new Map();
+  const offlineKeys = new Set();
+
+  function safeTrackKey(trackId) {
+    if (!trackId) return '';
+    const cleaned = String(trackId).replace(/[^A-Za-z0-9_-]/g, '_');
+    return cleaned.length >= 3 && cleaned.length <= 40 ? cleaned : '';
+  }
+
+  function refreshOfflineKeysSync() {
+    if (!window.AndroidNative || typeof window.AndroidNative.listOfflineTrackIds !== 'function') return;
+    try {
+      const parsed = JSON.parse(window.AndroidNative.listOfflineTrackIds() || '[]');
+      offlineKeys.clear();
+      if (Array.isArray(parsed)) {
+        parsed.forEach((k) => { if (typeof k === 'string' && k) offlineKeys.add(k); });
+      }
+    } catch {}
+  }
+  refreshOfflineKeysSync();
 
   // --- Non-blocking Async Java Network Bridge ---
   const pendingNativeReqs = new Map();
@@ -257,9 +279,34 @@
     fetchText: (url) => net.getUrl(url),
 
     searchTracks: (query) => yt.searchTracks(query),
-    getTrackAudioUrl: (track) => yt.resolveStreamUrl(track, localBlobTracks),
+    getRelatedTracks: (videoId) => yt.getRelatedTracks(videoId),
+
+    getTrackAudioUrl: async (track) => {
+      if (!track) return '';
+      const safeKey = safeTrackKey(track.id);
+      if (safeKey && window.AndroidNative && typeof window.AndroidNative.getOfflineTrackProxyUrl === 'function') {
+        try {
+          const offUrl = window.AndroidNative.getOfflineTrackProxyUrl(safeKey);
+          if (offUrl) {
+            offlineKeys.add(safeKey);
+            return offUrl;
+          }
+        } catch {}
+      }
+      const msId = track.mediaStoreId || (String(track.id || '').startsWith('ms:') ? String(track.id).slice(3) : '');
+      if (msId && window.AndroidNative && typeof window.AndroidNative.getMediaStoreTrackUrl === 'function') {
+        try {
+          const msUrl = window.AndroidNative.getMediaStoreTrackUrl(String(msId), track.mimeType || 'audio/mpeg');
+          if (msUrl) return msUrl;
+        } catch {}
+      }
+      return yt.resolveStreamUrl(track, localBlobTracks);
+    },
+
     prefetchTrack: (track) => {
       if (!track || track.source === 'local') return;
+      const safeKey = safeTrackKey(track.id);
+      if (safeKey && offlineKeys.has(safeKey)) return;
       yt.resolveStreamUrl(track, localBlobTracks).catch(() => {});
     },
     invalidateTrackStream: (trackId) => yt.invalidateStream(trackId),
@@ -267,6 +314,111 @@
     resolveSearchTrack: async (track) => {
       const results = await yt.searchTracks(`${track.artist || ''} - ${track.title || ''}`);
       return (results && results.length > 0) ? results[0] : track;
+    },
+
+    isTrackOfflineSync: (trackId) => {
+      const k = safeTrackKey(trackId);
+      return k ? offlineKeys.has(k) : false;
+    },
+
+    getOfflineTracks: async () => {
+      refreshOfflineKeysSync();
+      const list = await Store.getAsync(KEYS.OFFLINE_META, []);
+      if (!window.AndroidNative || typeof window.AndroidNative.listOfflineTrackIds !== 'function') return list;
+      return list.filter((t) => offlineKeys.has(safeTrackKey(t?.id)));
+    },
+
+    downloadTrackOffline: async (track) => {
+      if (!track || !track.id) throw new Error('Трек не выбран');
+      if (!window.AndroidNative || typeof window.AndroidNative.downloadOfflineTrackAsync !== 'function') {
+        throw new Error('Офлайн-загрузка доступна в Android-приложении');
+      }
+      let targetTrack = { ...track };
+      if (String(targetTrack.id).startsWith('yt:ytsearch:')) {
+        const resolved = await window.api.resolveSearchTrack(targetTrack);
+        if (resolved && resolved.id) targetTrack = { ...targetTrack, ...resolved };
+      }
+      const safeKey = safeTrackKey(targetTrack.id);
+      if (!safeKey) throw new Error('Некорректный идентификатор трека');
+
+      const raw = await yt.resolveRawUpstream(targetTrack);
+      if (!raw || !raw.url) throw new Error('Не удалось получить аудиопоток для скачивания');
+
+      await new Promise((resolve, reject) => {
+        const reqId = 'dl_' + (++nativeReqSeq);
+        const timer = setTimeout(() => {
+          pendingNativeReqs.delete(reqId);
+          try { window.AndroidNative?.takeAsyncResult?.(reqId); } catch {}
+          reject(new Error('Превышено время скачивания'));
+        }, 120000);
+        pendingNativeReqs.set(reqId, { resolve, reject, timer });
+        try {
+          window.AndroidNative.downloadOfflineTrackAsync(reqId, raw.url, raw.ua || '', safeKey);
+        } catch (e) {
+          clearTimeout(timer);
+          pendingNativeReqs.delete(reqId);
+          reject(e);
+        }
+      });
+
+      offlineKeys.add(safeKey);
+      const saved = await Store.getAsync(KEYS.OFFLINE_META, []);
+      const filtered = saved.filter((t) => safeTrackKey(t?.id) !== safeKey);
+      filtered.unshift({
+        id: targetTrack.id,
+        title: targetTrack.title || 'Track',
+        artist: targetTrack.artist || '',
+        album: targetTrack.album || '',
+        artwork: targetTrack.artwork || '',
+        duration: Number(targetTrack.duration) || 0,
+        source: 'youtube'
+      });
+      Store.set(KEYS.OFFLINE_META, filtered);
+      return { ok: true, track: targetTrack };
+    },
+
+    removeOfflineTrack: async (trackId) => {
+      const safeKey = safeTrackKey(trackId);
+      if (safeKey) {
+        offlineKeys.delete(safeKey);
+        try { window.AndroidNative?.deleteOfflineTrack?.(safeKey); } catch {}
+      }
+      const saved = await Store.getAsync(KEYS.OFFLINE_META, []);
+      Store.set(KEYS.OFFLINE_META, saved.filter((t) => t.id !== trackId && safeTrackKey(t?.id) !== safeKey));
+      return true;
+    },
+
+    getLibrary: () => Store.getAsync(KEYS.LIBRARY, { folders: [], tracks: [] }),
+
+    scanDeviceMusic: async () => {
+      if (!window.AndroidNative || typeof window.AndroidNative.scanDeviceMusicAsync !== 'function') {
+        await window.api.pickFolder();
+        const lib = await Store.getAsync(KEYS.LIBRARY, { folders: [], tracks: [] });
+        return { count: lib.tracks.length, tracks: lib.tracks };
+      }
+      const rawJson = await new Promise((resolve, reject) => {
+        const reqId = 'ms_' + (++nativeReqSeq);
+        const timer = setTimeout(() => {
+          pendingNativeReqs.delete(reqId);
+          try { window.AndroidNative?.takeAsyncResult?.(reqId); } catch {}
+          reject(new Error('Таймаут сканирования памяти'));
+        }, 60000);
+        pendingNativeReqs.set(reqId, { resolve, reject, timer });
+        try {
+          window.AndroidNative.scanDeviceMusicAsync(reqId);
+        } catch (e) {
+          clearTimeout(timer);
+          pendingNativeReqs.delete(reqId);
+          reject(e);
+        }
+      });
+      const scanned = JSON.parse(rawJson || '[]');
+      const lib = await Store.getAsync(KEYS.LIBRARY, { folders: [], tracks: [] });
+      const nonMs = (lib.tracks || []).filter((t) => !String(t?.id || '').startsWith('ms:'));
+      lib.tracks = [...scanned, ...nonMs];
+      if (!lib.folders.includes('Память телефона')) lib.folders.push('Память телефона');
+      Store.set(KEYS.LIBRARY, lib);
+      return { count: scanned.length, tracks: lib.tracks };
     },
 
     isFavoriteSync: (trackId) => {
@@ -388,8 +540,9 @@
       volumeNormalize: false,
       eqBands: { low: 0, mid: 0, high: 0 },
       crossfadeSeconds: 5,
-      auraIntensity: 0.35,
-      playbackSpeed: 1.0
+      playbackSpeed: 1.0,
+      savedWallpapers: [],
+      activeWallpaperId: ''
     }),
     saveSettings: async (settings) => {
       Store.set(KEYS.SETTINGS, settings);
@@ -461,6 +614,87 @@
       };
       input.click();
     }),
+
+    pickWallpaperMedia: () => new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'video/mp4,video/webm,image/jpeg,image/png,image/webp,image/gif,video/*,image/*';
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      input.addEventListener('cancel', () => done({ canceled: true }));
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) { done({ canceled: true }); return; }
+        if (file.size > 150 * 1024 * 1024) {
+          done({ error: 'Файл больше 150 МБ — выберите более компактные обои' });
+          return;
+        }
+        const isImg = /^image\//i.test(file.type || '') || /\.(jpe?g|png|webp|gif)$/i.test(file.name || '');
+        const kind = isImg ? 'image' : 'video';
+        const id = 'wp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        const saved = await Store.putBlob('blob:wp:' + id, file);
+        if (!saved) {
+          done({ error: 'Не удалось сохранить обои в хранилище' });
+          return;
+        }
+        const blobUrl = URL.createObjectURL(file);
+        wallpaperBlobCache.set(id, blobUrl);
+        done({
+          ok: true,
+          id,
+          kind,
+          name: file.name || (kind === 'image' ? 'wallpaper.jpg' : 'wallpaper.mp4'),
+          url: blobUrl
+        });
+      };
+      input.click();
+    }),
+
+    getSavedWallpaperUrl: async (id) => {
+      if (!id) return '';
+      if (wallpaperBlobCache.has(id)) return wallpaperBlobCache.get(id);
+      const storageKey = id === 'legacy_video' ? WALLPAPER_VIDEO_KEY : ('blob:wp:' + id);
+      const blob = await Store.getBlob(storageKey);
+      if (!blob) return '';
+      const url = URL.createObjectURL(blob);
+      wallpaperBlobCache.set(id, url);
+      return url;
+    },
+
+    removeSavedWallpaperBlob: async (id) => {
+      if (!id) return false;
+      const cached = wallpaperBlobCache.get(id);
+      if (cached) {
+        try { URL.revokeObjectURL(cached); } catch {}
+        wallpaperBlobCache.delete(id);
+      }
+      const storageKey = id === 'legacy_video' ? WALLPAPER_VIDEO_KEY : ('blob:wp:' + id);
+      await Store.removeBlob(storageKey);
+      return true;
+    },
+
+    pickWallpaperVideo: () => window.api.pickWallpaperMedia(),
+
+    getWallpaperVideoUrl: async () => {
+      if (activeWallpaperBlobUrl) return activeWallpaperBlobUrl;
+      const blob = await Store.getBlob(WALLPAPER_VIDEO_KEY);
+      if (!blob) return '';
+      activeWallpaperBlobUrl = URL.createObjectURL(blob);
+      return activeWallpaperBlobUrl;
+    },
+
+    clearWallpaperVideo: async () => {
+      if (activeWallpaperBlobUrl) {
+        try { URL.revokeObjectURL(activeWallpaperBlobUrl); } catch {}
+        activeWallpaperBlobUrl = '';
+      }
+      await Store.removeBlob(WALLPAPER_VIDEO_KEY);
+      return true;
+    },
 
     onMediaCommand: (callback) => {
       mediaCommandListeners.push(callback);

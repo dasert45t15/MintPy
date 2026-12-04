@@ -1,11 +1,15 @@
 package com.mintpy.app;
 
 import android.app.Activity;
+import android.content.ContentUris;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -18,6 +22,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -30,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -60,6 +67,8 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> fileUploadCallback;
     private static final int FILE_CHOOSER_RESULT_CODE = 1001;
+    private static final int AUDIO_PERMISSION_REQ_CODE = 1003;
+    private volatile String pendingMediaScanReqId = null;
     private final ExecutorService networkPool = Executors.newFixedThreadPool(10);
     private final ConcurrentHashMap<String, AsyncEntry> asyncResults = new ConcurrentHashMap<>();
     private volatile int insetTopDp = 24;
@@ -131,10 +140,14 @@ public class MainActivity extends Activity {
     }
 
     private String executeHttp(String method, String urlStr, String body, String headersJson) throws Exception {
+        if (!LocalAudioProxy.isSafeExternalHttpUrl(urlStr)) {
+            throw new SecurityException("Disallowed target URL");
+        }
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
             conn.setRequestProperty("Accept-Encoding", "gzip");
@@ -194,6 +207,7 @@ public class MainActivity extends Activity {
         try {
             String currentUrl = urlStr;
             for (int hop = 0; hop < 3; hop++) {
+                if (!LocalAudioProxy.isSafeExternalHttpUrl(currentUrl)) return -1;
                 URL url = new URL(currentUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(false);
@@ -306,6 +320,150 @@ public class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public String registerProxyStream(String urlStr, String userAgent, String mimeType) {
             return LocalAudioProxy.getInstance().registerStream(urlStr, userAgent, mimeType);
+        }
+
+        @android.webkit.JavascriptInterface
+        public String listOfflineTrackIds() {
+            try {
+                File dir = new File(getFilesDir(), "offline_tracks");
+                JSONArray arr = new JSONArray();
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f.isFile() && f.length() > 8192 && f.getName().endsWith(".m4a")) {
+                            String rawName = f.getName().substring(0, f.getName().length() - 4);
+                            arr.put(rawName);
+                        }
+                    }
+                }
+                return arr.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public String getOfflineTrackProxyUrl(String safeId) {
+            if (safeId == null || !safeId.matches("^[A-Za-z0-9_-]{3,40}$")) return "";
+            File f = new File(new File(getFilesDir(), "offline_tracks"), safeId + ".m4a");
+            if (!f.isFile() || f.length() <= 8192) return "";
+            String url = LocalAudioProxy.getInstance().registerLocalFile("off_" + safeId, f, "audio/mp4");
+            return url != null ? url : "";
+        }
+
+        @android.webkit.JavascriptInterface
+        public String getMediaStoreTrackUrl(String mediaIdStr, String mimeType) {
+            if (mediaIdStr == null || !mediaIdStr.matches("^[0-9]{1,20}$")) return "";
+            try {
+                long mediaId = Long.parseLong(mediaIdStr);
+                Uri contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
+                String url = LocalAudioProxy.getInstance().registerContentUri(
+                    "ms_" + mediaId,
+                    contentUri,
+                    (mimeType != null && !mimeType.isEmpty()) ? mimeType : "audio/mpeg"
+                );
+                return url != null ? url : "";
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public boolean deleteOfflineTrack(String safeId) {
+            if (safeId == null || !safeId.matches("^[A-Za-z0-9_-]{3,40}$")) return false;
+            File f = new File(new File(getFilesDir(), "offline_tracks"), safeId + ".m4a");
+            return !f.exists() || f.delete();
+        }
+
+        @android.webkit.JavascriptInterface
+        public void downloadOfflineTrackAsync(final String reqId, final String streamUrl, final String userAgent, final String safeId) {
+            networkPool.execute(() -> {
+                boolean ok = false;
+                String err = "";
+                HttpURLConnection conn = null;
+                try {
+                    if (safeId == null || !safeId.matches("^[A-Za-z0-9_-]{3,40}$")) {
+                        throw new IllegalArgumentException("Invalid track ID");
+                    }
+                    File dir = new File(getFilesDir(), "offline_tracks");
+                    if (!dir.exists()) dir.mkdirs();
+                    File tmp = new File(dir, safeId + ".part");
+                    File dest = new File(dir, safeId + ".m4a");
+
+                    String curUrl = streamUrl;
+                    for (int hop = 0; hop < 5; hop++) {
+                        if (!LocalAudioProxy.isSafeExternalHttpUrl(curUrl)) {
+                            throw new SecurityException("Blocked upstream URL");
+                        }
+                        URL u = new URL(curUrl);
+                        conn = (HttpURLConnection) u.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(30000);
+                        conn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty())
+                            ? userAgent
+                            : "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L) gzip");
+                        conn.setRequestProperty("Accept-Encoding", "identity");
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (loc == null || loc.isEmpty()) break;
+                            curUrl = new URL(u, loc).toString();
+                            continue;
+                        }
+                        if (code < 200 || code >= 300) {
+                            throw new RuntimeException("HTTP " + code);
+                        }
+                        break;
+                    }
+
+                    if (conn == null) throw new RuntimeException("No connection");
+                    long written = 0L;
+                    try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                            written += n;
+                            if (written > 80L * 1024L * 1024L) {
+                                throw new RuntimeException("Track exceeds 80 MB limit");
+                            }
+                        }
+                        fos.flush();
+                    }
+                    if (written > 16384L) {
+                        if (dest.exists()) dest.delete();
+                        ok = tmp.renameTo(dest);
+                    } else {
+                        tmp.delete();
+                        err = "Empty stream";
+                    }
+                    if (ok) {
+                        String proxyUrl = LocalAudioProxy.getInstance().registerLocalFile("off_" + safeId, dest, "audio/mp4");
+                        putAsyncResult(reqId, proxyUrl != null ? proxyUrl : "");
+                    }
+                } catch (Exception e) {
+                    err = e.getMessage() != null ? e.getMessage() : "Download failed";
+                } finally {
+                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+                notifyNativeCallback(reqId, ok, err);
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void scanDeviceMusicAsync(final String reqId) {
+            final String perm = Build.VERSION.SDK_INT >= 33
+                ? "android.permission.READ_MEDIA_AUDIO"
+                : "android.permission.READ_EXTERNAL_STORAGE";
+            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                pendingMediaScanReqId = reqId;
+                runOnUiThread(() -> requestPermissions(new String[]{perm}, AUDIO_PERMISSION_REQ_CODE));
+                return;
+            }
+            runMediaStoreQuery(reqId);
         }
 
         @android.webkit.JavascriptInterface
@@ -443,10 +601,92 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void notifyNativeCallback(final String reqId, final boolean ok, final String err) {
+        if (webView != null) {
+            webView.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "window.__mintpyNativeCb&&window.__mintpyNativeCb("
+                        + JSONObject.quote(reqId) + ","
+                        + (ok ? "true" : "false") + ","
+                        + JSONObject.quote(err != null ? err : "") + ")",
+                        null
+                    );
+                } else if (reqId != null) {
+                    asyncResults.remove(reqId);
+                }
+            });
+        } else if (reqId != null) {
+            asyncResults.remove(reqId);
+        }
+    }
+
+    private void runMediaStoreQuery(final String reqId) {
+        networkPool.execute(() -> {
+            try {
+                JSONArray tracks = new JSONArray();
+                String[] proj = new String[]{
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.MIME_TYPE
+                };
+                String sel = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.DURATION + " >= 15000";
+                String sort = MediaStore.Audio.Media.DATE_ADDED + " DESC";
+                try (Cursor cursor = getContentResolver().query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, sel, null, sort)) {
+                    if (cursor != null) {
+                        int idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID);
+                        int titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE);
+                        int artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST);
+                        int albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM);
+                        int durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
+                        int mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE);
+                        int count = 0;
+                        while (cursor.moveToNext() && count < 2000) {
+                            long mediaId = cursor.getLong(idCol);
+                            String title = cursor.getString(titleCol);
+                            if (title == null || title.trim().isEmpty()) continue;
+                            String artist = cursor.getString(artistCol);
+                            if (artist == null || "<unknown>".equalsIgnoreCase(artist)) artist = "Локальный трек";
+                            String album = cursor.getString(albumCol);
+                            long durMs = cursor.getLong(durCol);
+                            String mime = cursor.getString(mimeCol);
+                            Uri contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
+                            String key = "ms_" + mediaId;
+                            String proxyUrl = LocalAudioProxy.getInstance().registerContentUri(key, contentUri, mime != null ? mime : "audio/mpeg");
+                            if (proxyUrl == null) continue;
+
+                            JSONObject obj = new JSONObject();
+                            obj.put("id", "ms:" + mediaId);
+                            obj.put("mediaStoreId", String.valueOf(mediaId));
+                            obj.put("title", title.trim());
+                            obj.put("artist", artist.trim());
+                            obj.put("album", album != null ? album.trim() : "");
+                            obj.put("duration", Math.max(1, Math.round(durMs / 1000.0f)));
+                            obj.put("source", "local");
+                            obj.put("directUrl", proxyUrl);
+                            obj.put("artwork", "../assets/mintpy-logo.png");
+                            tracks.put(obj);
+                            count++;
+                        }
+                    }
+                }
+                putAsyncResult(reqId, tracks.toString());
+                notifyNativeCallback(reqId, true, "");
+            } catch (Exception e) {
+                notifyNativeCallback(reqId, false, e.getMessage());
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         instance = this;
+        LocalAudioProxy.getInstance().initContext(this);
         LocalAudioProxy.getInstance().ensureStarted();
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -556,11 +796,54 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
                 if (fileUploadCallback != null) fileUploadCallback.onReceiveValue(null);
                 fileUploadCallback = filePathCallback;
+
+                String mime = "audio/*";
+                String[] extraMimes = null;
+                boolean allowMultiple = true;
+                String chooserTitle = "Select Audio Files";
+                if (fileChooserParams != null) {
+                    allowMultiple = (fileChooserParams.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                    String[] accepts = fileChooserParams.getAcceptTypes();
+                    if (accepts != null) {
+                        boolean wantsVideo = false;
+                        boolean wantsImage = false;
+                        boolean wantsJson = false;
+                        for (String a : accepts) {
+                            if (a == null) continue;
+                            String low = a.toLowerCase();
+                            if (low.contains("video") || low.contains(".mp4") || low.contains(".webm")) wantsVideo = true;
+                            if (low.contains("image") || low.contains(".jpg") || low.contains(".png") || low.contains(".webp") || low.contains(".gif")) wantsImage = true;
+                            if (low.contains("json")) wantsJson = true;
+                        }
+                        if (wantsVideo && wantsImage) {
+                            mime = "*/*";
+                            extraMimes = new String[]{"video/*", "image/*"};
+                            allowMultiple = false;
+                            chooserTitle = "Select Wallpaper (Video or Image)";
+                        } else if (wantsVideo) {
+                            mime = "video/*";
+                            allowMultiple = false;
+                            chooserTitle = "Select Video Wallpaper";
+                        } else if (wantsImage) {
+                            mime = "image/*";
+                            allowMultiple = false;
+                            chooserTitle = "Select Image Wallpaper";
+                        } else if (wantsJson) {
+                            mime = "*/*";
+                            allowMultiple = false;
+                            chooserTitle = "Select Backup JSON";
+                        }
+                    }
+                }
+
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("audio/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                startActivityForResult(Intent.createChooser(intent, "Select Audio Files"), FILE_CHOOSER_RESULT_CODE);
+                intent.setType(mime);
+                if (extraMimes != null) {
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, extraMimes);
+                }
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
+                startActivityForResult(Intent.createChooser(intent, chooserTitle), FILE_CHOOSER_RESULT_CODE);
                 return true;
             }
 
@@ -633,6 +916,21 @@ public class MainActivity extends Activity {
             fileUploadCallback = null;
         } else {
             super.onActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERMISSION_REQ_CODE) {
+            final String reqId = pendingMediaScanReqId;
+            pendingMediaScanReqId = null;
+            if (reqId == null) return;
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                runMediaStoreQuery(reqId);
+            } else {
+                notifyNativeCallback(reqId, false, "Доступ к аудиофайлам отклонён");
+            }
         }
     }
 

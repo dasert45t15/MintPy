@@ -1,6 +1,6 @@
 // ============================================================================
-// MintPy Mobile YouTube Search & Resilient Multi-Client Stream Resolver
-// Uses ANDROID_VR (PO-token-free) -> ANDROID -> IOS -> WEB_REMIX -> Piped API.
+// MintPy Mobile YouTube Music Search, Related Wave & Stream Resolver
+// Uses YouTube Music (WEB_REMIX Songs/Videos) + ANDROID_VR/IOS/Piped streams.
 // ============================================================================
 (function () {
   'use strict';
@@ -70,24 +70,6 @@
         hl: 'en',
         gl: 'US'
       }
-    },
-    {
-      name: 'WEB_REMIX',
-      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        'Origin': 'https://music.youtube.com',
-        'Referer': 'https://music.youtube.com/',
-        'X-Youtube-Client-Name': '67',
-        'X-Youtube-Client-Version': '1.20240601.01.00'
-      },
-      client: {
-        clientName: 'WEB_REMIX',
-        clientVersion: '1.20240601.01.00',
-        hl: 'en',
-        gl: 'US'
-      }
     }
   ];
 
@@ -102,26 +84,54 @@
       const cleanQ = query.trim();
       if (!cleanQ) return [];
 
-      // 1. Direct YouTube Innertube Search
-      try {
-        const data = await net.postJson('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
-          context: {
-            client: {
-              clientName: 'WEB',
-              clientVersion: '2.20240601.00.00',
-              hl: 'ru',
-              gl: 'RU'
+      // 1. Primary: Official YouTube Music Catalog (Songs + Music Videos — zero vlogs/shops!)
+      const ytmHeaders = {
+        'Origin': 'https://music.youtube.com',
+        'Referer': 'https://music.youtube.com/'
+      };
+      const ytmCtx = {
+        client: { clientName: 'WEB_REMIX', clientVersion: '1.20250317.01.00', hl: 'ru', gl: 'RU' }
+      };
+      const combined = [];
+      const seenIds = new Set();
+
+      for (const filterParams of ['EgWKAQIIAWoKEAkQBRAKEAMQBA==', 'EgWKAQJQAWoKEAkQBRAKEAMQBA==']) {
+        try {
+          const data = await net.postJson(
+            'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
+            { context: ytmCtx, query: cleanQ, params: filterParams },
+            ytmHeaders
+          );
+          const parsed = U.parseYouTubeMusicSearch ? U.parseYouTubeMusicSearch(data, 25, cleanQ) : [];
+          for (const tr of parsed) {
+            if (!seenIds.has(tr.id)) {
+              seenIds.add(tr.id);
+              combined.push(tr);
             }
-          },
-          query: cleanQ
-        });
-        const tracks = U.parseInnertubeSearch ? U.parseInnertubeSearch(data, 30) : [];
-        if (tracks.length > 0) return tracks;
-      } catch (err) {
-        console.warn('Innertube search error, trying fallback:', err.message || err);
+          }
+          if (combined.length >= 12) return combined;
+        } catch {}
       }
 
-      // 2. Fallback: Piped search API
+      // 2. Secondary: Filtered YouTube Search (strict music duration & spam filter)
+      try {
+        const data = await net.postJson('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'ru', gl: 'RU' } },
+          query: cleanQ
+        });
+        const tracks = U.parseInnertubeSearch ? U.parseInnertubeSearch(data, 25, cleanQ) : [];
+        for (const tr of tracks) {
+          if (!seenIds.has(tr.id)) {
+            seenIds.add(tr.id);
+            combined.push(tr);
+          }
+        }
+        if (combined.length > 0) return combined;
+      } catch (err) {
+        console.warn('Filtered Innertube search fallback:', err.message || err);
+      }
+
+      // 3. Fallback: Piped music_songs
       for (const base of PIPED_INSTANCES) {
         try {
           const raw = await net.getUrl(`${base}/search?q=${encodeURIComponent(cleanQ)}&filter=music_songs`);
@@ -142,34 +152,31 @@
                 source: 'youtube'
               } : null;
             })
-            .filter(Boolean);
+            .filter((t) => t && (!U.isLikelyMusicTrack || U.isLikelyMusicTrack(t.title, t.artist, t.duration, cleanQ)));
           if (out.length > 0) return out;
         } catch {}
       }
 
-      // 3. Fallback: YouTube Suggest Queries
-      try {
-        const rawJson = await net.getUrl(`https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(cleanQ)}`);
-        const parsed = JSON.parse(rawJson);
-        const suggestions = Array.isArray(parsed?.[1]) ? parsed[1] : [];
-        if (suggestions.length > 0) {
-          return suggestions.slice(0, 15).map((s, idx) => ({
-            id: `yt:search_${encodeURIComponent(s)}_${idx}`,
-            title: s,
-            artist: 'YouTube Music',
-            artwork: '../assets/mintpy-logo.png',
-            duration: 0,
-            source: 'youtube'
-          }));
-        }
-      } catch {}
-
-      return [];
+      return combined;
     }
 
-    async function extractVerifiedStream(json, userAgent) {
+    async function getRelatedTracks(rawVideoId) {
+      const vid = String(rawVideoId || '').replace(/^yt:/, '').trim();
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return [];
+      try {
+        const data = await net.postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'ru', gl: 'RU' } },
+          videoId: vid
+        });
+        return U.parseWatchNextRelated ? U.parseWatchNextRelated(data, 16, vid) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    async function pickRawStreamCandidate(json, userAgent) {
       const sd = json && json.streamingData;
-      if (!sd) return '';
+      if (!sd) return null;
 
       const adaptive = (sd.adaptiveFormats || [])
         .filter((f) => f && f.url && ((f.mimeType || '').startsWith('audio/') || (f.mimeType || '').includes('audio/mp4') || (f.mimeType || '').includes('audio/webm')))
@@ -182,23 +189,52 @@
 
       if (net.hasStreamProbe()) {
         if (bestAdaptive && await net.probeStream(bestAdaptive.url, userAgent)) {
-          return net.wrapProxyStream(bestAdaptive.url, userAgent, bestAdaptive.mimeType || 'audio/mp4');
+          return { url: bestAdaptive.url, userAgent, mimeType: bestAdaptive.mimeType || 'audio/mp4' };
         }
         for (const f of progressiveCandidates) {
           if (await net.probeStream(f.url, userAgent)) {
-            return net.wrapProxyStream(f.url, userAgent, f.mimeType || 'video/mp4');
+            return { url: f.url, userAgent, mimeType: f.mimeType || 'video/mp4' };
           }
         }
-        return '';
+        return null;
       }
 
       if (progressiveCandidates.length > 0) {
-        return net.wrapProxyStream(progressiveCandidates[0].url, userAgent, progressiveCandidates[0].mimeType || 'video/mp4');
+        return { url: progressiveCandidates[0].url, userAgent, mimeType: progressiveCandidates[0].mimeType || 'video/mp4' };
       }
       if (bestAdaptive) {
-        return net.wrapProxyStream(bestAdaptive.url, userAgent, bestAdaptive.mimeType || 'audio/mp4');
+        return { url: bestAdaptive.url, userAgent, mimeType: bestAdaptive.mimeType || 'audio/mp4' };
       }
-      return '';
+      return null;
+    }
+
+    async function resolveRawUpstream(track) {
+      if (!track) return null;
+      let videoId = String(track.id || '').replace(/^yt:/, '');
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+        const cleanQ = videoId.replace(/^search_/, '').replace(/^ytsearch:/, '').replace(/_\d+$/, '');
+        const query = `${track.artist || ''} - ${track.title || ''}`.trim() || decodeURIComponent(cleanQ);
+        const found = await searchTracks(query);
+        if (found.length && found[0].id) {
+          videoId = String(found[0].id).replace(/^yt:/, '');
+          track.id = `yt:${videoId}`;
+        }
+      }
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+
+      for (const cfg of PLAYER_CLIENTS) {
+        try {
+          const json = await net.postJson(cfg.endpoint, {
+            context: { client: cfg.client },
+            videoId,
+            contentCheckOk: true,
+            racyCheckOk: true
+          }, cfg.headers);
+          const raw = await pickRawStreamCandidate(json, cfg.headers['User-Agent']);
+          if (raw && raw.url) return { ...raw, videoId };
+        } catch {}
+      }
+      return null;
     }
 
     async function resolveStreamUrl(track, localBlobTracks) {
@@ -219,72 +255,15 @@
       }
 
       const promise = (async () => {
-        let videoId = cacheKey.replace(/^yt:/, '');
-        if (!videoId) return '';
-
-        if (videoId.startsWith('search_') || videoId.startsWith('ytsearch:')) {
-          const cleanQ = videoId.replace(/^search_/, '').replace(/^ytsearch:/, '').replace(/_\d+$/, '');
-          const found = await searchTracks(decodeURIComponent(cleanQ));
-          if (found.length && found[0].id) {
-            videoId = String(found[0].id).replace(/^yt:/, '');
-            track.id = `yt:${videoId}`;
-          }
-        } else if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-          const query = `${track.artist || ''} - ${track.title || ''}`.trim() || videoId;
-          const found = await searchTracks(query);
-          if (found.length && found[0].id) {
-            videoId = String(found[0].id).replace(/^yt:/, '');
-            track.id = `yt:${videoId}`;
-          }
+        const raw = await resolveRawUpstream(track);
+        if (raw && raw.url) {
+          const proxied = net.wrapProxyStream(raw.url, raw.userAgent, raw.mimeType);
+          const entry = { url: proxied, ts: Date.now() };
+          if (streamUrlCache.size > 120) streamUrlCache.clear();
+          streamUrlCache.set(cacheKey, entry);
+          streamUrlCache.set(`yt:${raw.videoId}`, entry);
+          return proxied;
         }
-
-        const directCache = streamUrlCache.get(`yt:${videoId}`);
-        if (directCache && Date.now() - directCache.ts < STREAM_CACHE_TTL_MS) {
-          return directCache.url;
-        }
-
-        // 1. Multi-client Innertube resolution
-        for (const cfg of PLAYER_CLIENTS) {
-          try {
-            const json = await net.postJson(cfg.endpoint, {
-              context: { client: cfg.client },
-              videoId,
-              contentCheckOk: true,
-              racyCheckOk: true
-            }, cfg.headers);
-            const verifiedUrl = await extractVerifiedStream(json, cfg.headers['User-Agent']);
-            if (verifiedUrl) {
-              const entry = { url: verifiedUrl, ts: Date.now() };
-              if (streamUrlCache.size > 120) streamUrlCache.clear();
-              streamUrlCache.set(cacheKey, entry);
-              streamUrlCache.set(`yt:${videoId}`, entry);
-              return verifiedUrl;
-            }
-          } catch (err) {
-            console.warn(`Innertube ${cfg.name} resolve skipped:`, err.message || err);
-          }
-        }
-
-        // 2. Fallback: Piped streams endpoint if all direct Innertube clients fail
-        for (const base of PIPED_INSTANCES) {
-          try {
-            const raw = await net.getUrl(`${base}/streams/${encodeURIComponent(videoId)}`);
-            if (!raw) continue;
-            const json = JSON.parse(raw);
-            const audioStreams = (json?.audioStreams || [])
-              .filter((s) => s && s.url)
-              .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-            const best = audioStreams.find((s) => (s.mimeType || '').includes('mp4')) || audioStreams[0];
-            if (best && best.url) {
-              const proxied = net.wrapProxyStream(best.url, 'Mozilla/5.0', best.mimeType || 'audio/mp4');
-              const entry = { url: proxied, ts: Date.now() };
-              streamUrlCache.set(cacheKey, entry);
-              streamUrlCache.set(`yt:${videoId}`, entry);
-              return proxied;
-            }
-          } catch {}
-        }
-
         return '';
       })();
 
@@ -298,17 +277,12 @@
 
     function invalidateStream(trackId) {
       if (!trackId) return;
-      const clean = String(trackId).replace(/^yt:/, '');
-      streamUrlCache.delete(trackId);
-      streamUrlCache.delete(clean);
-      streamUrlCache.delete(`yt:${clean}`);
+      const key = String(trackId);
+      streamUrlCache.delete(key);
+      streamUrlCache.delete(key.startsWith('yt:') ? key : `yt:${key}`);
     }
 
-    return {
-      searchTracks,
-      resolveStreamUrl,
-      invalidateStream
-    };
+    return { searchTracks, getRelatedTracks, resolveRawUpstream, resolveStreamUrl, invalidateStream };
   }
 
   window.MintPyMobileYouTube = { createYouTubeResolver };

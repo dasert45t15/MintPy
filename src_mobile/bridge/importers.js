@@ -142,7 +142,10 @@
       if (!tracks.length) {
         throw new Error('Не удалось извлечь треки из плейлиста YouTube. Убедитесь, что плейлист публичный.');
       }
-      return { name: `YouTube: ${title}`, tracks };
+      const filtered = typeof U.isLikelyMusicTrack === 'function'
+        ? tracks.filter((t) => U.isLikelyMusicTrack(t, { allowLong: true }))
+        : tracks;
+      return { name: `YouTube: ${title}`, tracks: filtered.length ? filtered : tracks };
     }
 
     async function importYandexMusic(route) {
