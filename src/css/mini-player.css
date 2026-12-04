@@ -83,7 +83,7 @@ body.mini-mode #bg-video-stage {
 
 body.mini-mode.island-is-peek.island-dock-top #bg-shader-canvas,
 body.mini-mode.island-is-peek.island-dock-top #bg-video-stage {
-  transform: translateY(-13px) scale(0.54);
+  transform: translateY(-16px) scale(0.63);
   opacity: 0.86;
 }
 
