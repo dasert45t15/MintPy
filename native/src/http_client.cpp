@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <regex>
@@ -628,6 +629,118 @@ nlohmann::json HttpClient::youtube_lookup_video(const std::string& video_id) {
   return nullptr;
 }
 
+static std::wstring normalize_search_wide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  std::wstring w = utf8_to_wide(utf8);
+  if (w.empty()) return L"";
+  CharLowerBuffW(w.data(), static_cast<DWORD>(w.size()));
+  std::wstring out;
+  out.reserve(w.size());
+  bool prev_space = true;
+  for (wchar_t ch : w) {
+    if (ch == L'ё') ch = L'е';
+    if (iswalnum(ch)) {
+      out.push_back(ch);
+      prev_space = false;
+    } else if (!prev_space) {
+      out.push_back(L' ');
+      prev_space = true;
+    }
+  }
+  while (!out.empty() && out.back() == L' ') out.pop_back();
+  return out;
+}
+
+static std::vector<std::wstring> tokenize_search_wide(const std::wstring& norm) {
+  static const std::unordered_set<std::wstring> kStopWords = {
+      L"the", L"feat", L"ft", L"prod", L"official", L"audio", L"video",
+      L"lyrics", L"lyric", L"песня", L"трек", L"музыка", L"слушать", L"клип"
+  };
+  std::vector<std::wstring> all_tokens;
+  std::vector<std::wstring> filtered;
+  size_t i = 0;
+  while (i < norm.size()) {
+    while (i < norm.size() && norm[i] == L' ') ++i;
+    if (i >= norm.size()) break;
+    size_t j = i;
+    while (j < norm.size() && norm[j] != L' ') ++j;
+    std::wstring tok = norm.substr(i, j - i);
+    all_tokens.push_back(tok);
+    if (tok.size() >= 2 && kStopWords.find(tok) == kStopWords.end()) {
+      filtered.push_back(std::move(tok));
+    }
+    i = j;
+  }
+  return filtered.empty() ? all_tokens : filtered;
+}
+
+struct SearchMatchScore {
+  double score = 0.0;
+  int matched_tokens = 0;
+  bool exact_phrase = false;
+};
+
+static bool wide_contains_word(const std::wstring& haystack, const std::wstring& tok) {
+  if (tok.empty() || haystack.empty()) return false;
+  size_t pos = 0;
+  while ((pos = haystack.find(tok, pos)) != std::wstring::npos) {
+    bool left_ok = (pos == 0 || haystack[pos - 1] == L' ');
+    size_t end = pos + tok.size();
+    bool right_ok = (end == haystack.size() || haystack[end] == L' ');
+    if (left_ok && right_ok) return true;
+    pos += tok.size();
+  }
+  return false;
+}
+
+static SearchMatchScore compute_search_relevance(
+    const std::wstring& q_norm,
+    const std::vector<std::wstring>& q_tokens,
+    const std::string& title,
+    const std::string& artist,
+    const std::string& album) {
+  SearchMatchScore res{};
+  if (q_norm.empty()) return res;
+
+  std::wstring t_norm = normalize_search_wide(title);
+  std::wstring a_norm = normalize_search_wide(artist);
+  std::wstring al_norm = normalize_search_wide(album);
+
+  if (q_norm.size() >= 3) {
+    if (t_norm.find(q_norm) != std::wstring::npos) {
+      res.exact_phrase = true;
+      res.score += 120.0;
+      if (t_norm == q_norm) res.score += 35.0;
+    } else {
+      std::wstring combined1 = a_norm + L" " + t_norm;
+      std::wstring combined2 = t_norm + L" " + a_norm;
+      if (combined1.find(q_norm) != std::wstring::npos || combined2.find(q_norm) != std::wstring::npos) {
+        res.exact_phrase = true;
+        res.score += 95.0;
+      }
+    }
+  }
+
+  for (const auto& tok : q_tokens) {
+    bool hit_title = (tok.size() >= 3) ? (t_norm.find(tok) != std::wstring::npos) : wide_contains_word(t_norm, tok);
+    bool hit_artist = (tok.size() >= 3) ? (a_norm.find(tok) != std::wstring::npos) : wide_contains_word(a_norm, tok);
+    bool hit_album = (tok.size() >= 3) ? (al_norm.find(tok) != std::wstring::npos) : wide_contains_word(al_norm, tok);
+
+    if (hit_title) res.score += 42.0;
+    if (hit_artist) res.score += 32.0;
+    if (!hit_title && !hit_artist && hit_album) res.score += 14.0;
+    if (hit_title || hit_artist || hit_album) res.matched_tokens++;
+  }
+
+  if (!q_tokens.empty() && res.matched_tokens == static_cast<int>(q_tokens.size())) {
+    res.score += 65.0;
+  } else if (q_tokens.size() >= 2 && res.matched_tokens == 1 && !res.exact_phrase) {
+    // Down-weight partial 1-word matches on multi-word queries
+    res.score -= 15.0;
+  }
+  return res;
+}
+
 nlohmann::json HttpClient::youtube_search(const std::string& query, int max_results) {
   nlohmann::json tracks = nlohmann::json::array();
   std::string trimmed_q = trim_copy(query);
@@ -658,9 +771,36 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
     }
   }
 
-  std::unordered_set<std::string> seen;
+  const std::wstring q_norm = normalize_search_wide(trimmed_q);
+  const std::vector<std::wstring> q_tokens = tokenize_search_wide(q_norm);
 
-  // 1. Primary: Official YouTube Music catalog (Songs + Music Videos — zero non-music vlogs/shops)
+  struct RankedCandidate {
+    nlohmann::json track;
+    SearchMatchScore match;
+    double final_score = 0.0;
+    bool relevant = false;
+  };
+  std::vector<RankedCandidate> pool;
+  std::unordered_set<std::string> seen;
+  int relevant_count = 0;
+
+  auto append_scored = [&](const nlohmann::json& batch, double source_bonus) {
+    for (const auto& item : batch) {
+      if (!item.is_object()) continue;
+      SearchMatchScore m = compute_search_relevance(
+          q_norm, q_tokens,
+          item.value("title", ""),
+          item.value("artist", ""),
+          item.value("album", ""));
+      bool is_rel = (m.exact_phrase || m.matched_tokens > 0);
+      if (is_rel) relevant_count++;
+      double rank_decay = static_cast<double>(pool.size()) * 0.35;
+      double total = m.score + (is_rel ? source_bonus : 0.0) - rank_decay;
+      pool.push_back({item, m, total, is_rel});
+    }
+  };
+
+  // 1. Official YouTube Music catalog (Songs + Videos)
   const nlohmann::json ytm_ctx = {
       {"client", {{"clientName", "WEB_REMIX"}, {"clientVersion", "1.20250317.01.00"}, {"hl", "ru"}, {"gl", "RU"}}}
   };
@@ -671,91 +811,122 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
       {"Referer", "https://music.youtube.com/"}
   };
 
-  for (const char* filter_params : {"EgWKAQIIAWoKEAkQBRAKEAMQBA==", "EgWKAQJQAWoKEAkQBRAKEAMQBA=="}) {
-    if (static_cast<int>(tracks.size()) >= max_results) break;
-    nlohmann::json ytm_payload = {{"context", ytm_ctx}, {"query", query}, {"params", filter_params}};
+  const struct {
+    const char* params;
+    double bonus;
+  } ytm_shelves[] = {
+      {"EgWKAQIIAWoKEAkQBRAKEAMQBA==", 8.0},  // Songs
+      {"EgWKAQJQAWoKEAkQBRAKEAMQBA==", 2.0}   // Music Videos
+  };
+  for (size_t sIdx = 0; sIdx < 2; ++sIdx) {
+    if (sIdx == 1 && relevant_count >= 10) break;
+    nlohmann::json shelf_tracks = nlohmann::json::array();
+    nlohmann::json ytm_payload = {{"context", ytm_ctx}, {"query", query}, {"params", ytm_shelves[sIdx].params}};
     auto ytm_resp = request("POST", "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
                             ytm_payload.dump(), ytm_headers, 8500);
     if (ytm_resp.ok() && !ytm_resp.body.empty()) {
       try {
-        parse_ytm_search_items(nlohmann::json::parse(ytm_resp.body), query, max_results, seen, tracks);
+        parse_ytm_search_items(nlohmann::json::parse(ytm_resp.body), query, max_results * 2, seen, shelf_tracks);
+        append_scored(shelf_tracks, ytm_shelves[sIdx].bonus);
       } catch (...) {}
     }
-    if (static_cast<int>(tracks.size()) >= 12) break;
   }
 
-  if (static_cast<int>(tracks.size()) >= 8) return tracks;
+  // 2. Fallback for slowed/reverb/remixes/rare tracks when relevant YTM matches < 6
+  if (relevant_count < 6) {
+    nlohmann::json payload = {
+        {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
+        {"query", query}
+    };
+    auto resp = request(
+        "POST",
+        "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+        payload.dump(),
+        {{"Content-Type", "application/json"}, {"Accept", "application/json"}},
+        9000);
+    if (resp.ok() && !resp.body.empty()) {
+      try {
+        nlohmann::json web_tracks = nlohmann::json::array();
+        auto data = nlohmann::json::parse(resp.body);
+        const auto& sections = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"];
+        if (sections.is_array()) {
+          for (const auto& sec : sections) {
+            if (!sec.contains("itemSectionRenderer")) continue;
+            const auto& items = sec["itemSectionRenderer"]["contents"];
+            if (!items.is_array()) continue;
+            for (const auto& it : items) {
+              if (!it.contains("videoRenderer")) continue;
+              const auto& v = it["videoRenderer"];
+              std::string vid = v.value("videoId", "");
+              if (vid.size() != 11 || seen.count(vid)) continue;
 
-  // 2. Fallback for rare OSTs/remixes: YouTube Search with strict music duration & spam filter
-  nlohmann::json payload = {
-      {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
-      {"query", query}
-  };
-  auto resp = request(
-      "POST",
-      "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-      payload.dump(),
-      {{"Content-Type", "application/json"}, {"Accept", "application/json"}},
-      9000);
-  if (!resp.ok() || resp.body.empty()) return tracks;
+              bool is_live = false;
+              if (v.contains("badges") && v["badges"].is_array()) {
+                for (const auto& b : v["badges"]) {
+                  if (b.value("metadataBadgeRenderer", nlohmann::json::object()).value("style", "").find("LIVE") != std::string::npos) {
+                    is_live = true;
+                  }
+                }
+              }
+              std::string durText = v.value("lengthText", nlohmann::json::object()).value("simpleText", "");
+              if (is_live || durText.empty()) continue;
+              int dur_sec = parse_duration_str(durText);
+              if (!is_music_duration_valid(dur_sec, query)) continue;
 
-  try {
-    auto data = nlohmann::json::parse(resp.body);
-    const auto& sections = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"];
-    if (!sections.is_array()) return tracks;
-    for (const auto& sec : sections) {
-      if (!sec.contains("itemSectionRenderer")) continue;
-      const auto& items = sec["itemSectionRenderer"]["contents"];
-      if (!items.is_array()) continue;
-      for (const auto& it : items) {
-        if (!it.contains("videoRenderer")) continue;
-        const auto& v = it["videoRenderer"];
-        std::string vid = v.value("videoId", "");
-        if (vid.size() != 11 || seen.count(vid)) continue;
+              std::string title;
+              if (v.contains("title") && v["title"].contains("runs") && !v["title"]["runs"].empty()) {
+                title = v["title"]["runs"][0].value("text", "");
+              } else {
+                title = v.value("title", nlohmann::json::object()).value("simpleText", "");
+              }
+              std::string artist = "YouTube";
+              if (v.contains("ownerText") && v["ownerText"].contains("runs") && !v["ownerText"]["runs"].empty()) {
+                artist = v["ownerText"]["runs"][0].value("text", "YouTube");
+              }
+              if (title.empty() || contains_non_music_spam(title, artist, query)) continue;
 
-        bool is_live = false;
-        if (v.contains("badges") && v["badges"].is_array()) {
-          for (const auto& b : v["badges"]) {
-            if (b.value("metadataBadgeRenderer", nlohmann::json::object()).value("style", "").find("LIVE") != std::string::npos) {
-              is_live = true;
+              std::string artwork;
+              if (v.contains("thumbnail") && v["thumbnail"].contains("thumbnails") && v["thumbnail"]["thumbnails"].is_array() && !v["thumbnail"]["thumbnails"].empty()) {
+                artwork = v["thumbnail"]["thumbnails"].back().value("url", "");
+              }
+
+              seen.insert(vid);
+              web_tracks.push_back({
+                  {"id", "yt:" + vid},
+                  {"title", title},
+                  {"artist", artist},
+                  {"artwork", artwork},
+                  {"duration", dur_sec},
+                  {"source", "youtube"}
+              });
+              if (static_cast<int>(web_tracks.size()) >= max_results * 2) break;
             }
+            if (static_cast<int>(web_tracks.size()) >= max_results * 2) break;
           }
         }
-        std::string durText = v.value("lengthText", nlohmann::json::object()).value("simpleText", "");
-        if (is_live || durText.empty()) continue;
-        int dur_sec = parse_duration_str(durText);
-        if (!is_music_duration_valid(dur_sec, query)) continue;
-
-        std::string title;
-        if (v.contains("title") && v["title"].contains("runs") && !v["title"]["runs"].empty()) {
-          title = v["title"]["runs"][0].value("text", "");
-        } else {
-          title = v.value("title", nlohmann::json::object()).value("simpleText", "");
-        }
-        std::string artist = "YouTube";
-        if (v.contains("ownerText") && v["ownerText"].contains("runs") && !v["ownerText"]["runs"].empty()) {
-          artist = v["ownerText"]["runs"][0].value("text", "YouTube");
-        }
-        if (title.empty() || contains_non_music_spam(title, artist, query)) continue;
-
-        std::string artwork;
-        if (v.contains("thumbnail") && v["thumbnail"].contains("thumbnails") && v["thumbnail"]["thumbnails"].is_array() && !v["thumbnail"]["thumbnails"].empty()) {
-          artwork = v["thumbnail"]["thumbnails"].back().value("url", "");
-        }
-
-        seen.insert(vid);
-        tracks.push_back({
-            {"id", "yt:" + vid},
-            {"title", title},
-            {"artist", artist},
-            {"artwork", artwork},
-            {"duration", dur_sec},
-            {"source", "youtube"}
-        });
-        if (static_cast<int>(tracks.size()) >= max_results) return tracks;
-      }
+        append_scored(web_tracks, 0.0);
+      } catch (...) {}
     }
-  } catch (...) {}
+  }
+
+  std::stable_sort(pool.begin(), pool.end(), [](const RankedCandidate& a, const RankedCandidate& b) {
+    if (a.relevant != b.relevant) return a.relevant > b.relevant;
+    return a.final_score > b.final_score;
+  });
+
+  if (relevant_count > 0) {
+    for (const auto& c : pool) {
+      if (!c.relevant) continue;
+      tracks.push_back(c.track);
+      if (static_cast<int>(tracks.size()) >= max_results) break;
+    }
+  } else {
+    int cap = (std::min)(max_results, 10);
+    for (const auto& c : pool) {
+      tracks.push_back(c.track);
+      if (static_cast<int>(tracks.size()) >= cap) break;
+    }
+  }
   return tracks;
 }
 
