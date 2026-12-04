@@ -134,6 +134,12 @@ body.custom-video-bg #sakura-canvas, body.static-wallpaper-bg #sakura-canvas { o
 
 .app-window::before { display: none; }
 
+.app-window > .titlebar,
+.app-window > .grid {
+  opacity: var(--ui-opacity, 1);
+  transition: opacity 0.2s ease;
+}
+
 :root[data-theme="dark"] .app-window { border-color: transparent; background: var(--app-bg); box-shadow: none; }
 :root[data-theme="dark"] .app-window::before { display: none; }
 
@@ -492,9 +498,9 @@ select option {
    AUTHENTIC THEME OVERHAUL: PURE WALLPAPERS & RETRO CARDS
    ========================================================= */
 
-/* Global Window */
+/* Global Window (edge-to-edge fill inside native DWM rounded frame) */
 .app-window {
-  border-radius: 28px;
+  border-radius: 0;
   overflow: hidden;
 }
 

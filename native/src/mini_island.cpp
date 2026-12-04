@@ -14,8 +14,8 @@ constexpr double kExpandedW = 400.0;
 constexpr double kExpandedH = 116.0;
 constexpr double kEdgeMargin = 10.0;
 
-constexpr double kTopPeekW = 216.0;
-constexpr double kTopPeekH = 36.0;
+constexpr double kTopPeekW = 248.0;
+constexpr double kTopPeekH = 40.0;
 constexpr double kTopPeekMargin = 6.0;
 
 constexpr double kSidePeekW = 36.0;

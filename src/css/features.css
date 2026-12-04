@@ -936,105 +936,153 @@
   cursor: pointer;
 }
 
-/* Soft & Strong Button Contrast Over Video Wallpapers */
+/* Unified UI Highlighting (no nested blur boxes, no square cages around micro-icons) */
+:root[data-ui-contrast="soft"] .titlebar,
+:root[data-ui-contrast="soft"] .sidebar,
+:root[data-ui-contrast="soft"] .queue,
+:root[data-ui-contrast="soft"] .player-bar,
+:root[data-ui-contrast="soft"] .content-inner {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72), 0 0 10px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="light"][data-ui-contrast="soft"] .titlebar,
+:root[data-theme="light"][data-ui-contrast="soft"] .sidebar,
+:root[data-theme="light"][data-ui-contrast="soft"] .queue,
+:root[data-theme="light"][data-ui-contrast="soft"] .player-bar,
+:root[data-theme="light"][data-ui-contrast="soft"] .content-inner {
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.85);
+}
+
+:root[data-ui-contrast="soft"] .ico,
+:root[data-ui-contrast="soft"] .queue-action,
+:root[data-ui-contrast="soft"] .track-action {
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.72));
+}
+
+:root[data-theme="light"][data-ui-contrast="soft"] .ico,
+:root[data-theme="light"][data-ui-contrast="soft"] .queue-action,
+:root[data-theme="light"][data-ui-contrast="soft"] .track-action {
+  filter: drop-shadow(0 1px 2px rgba(255, 255, 255, 0.75));
+}
+
 :root[data-ui-contrast="soft"] .nav-btn,
 :root[data-ui-contrast="soft"] .wb,
-:root[data-ui-contrast="soft"] .ctrl-btn,
-:root[data-ui-contrast="soft"] .track-action,
-:root[data-ui-contrast="soft"] .queue-action,
+:root[data-ui-contrast="soft"] .icon-btn,
 :root[data-ui-contrast="soft"] .keybind-btn,
 :root[data-ui-contrast="soft"] .eq10-preset-chip,
+:root[data-ui-contrast="soft"] .queue-clear-chip,
 :root[data-ui-contrast="soft"] .setting-row select,
+:root[data-ui-contrast="soft"] .search-input,
 :root[data-ui-contrast="soft"] #librarySort {
-  background: rgba(12, 16, 23, 0.58);
-  border-color: rgba(255, 255, 255, 0.24);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 :root[data-theme="light"][data-ui-contrast="soft"] .nav-btn,
 :root[data-theme="light"][data-ui-contrast="soft"] .wb,
-:root[data-theme="light"][data-ui-contrast="soft"] .ctrl-btn,
-:root[data-theme="light"][data-ui-contrast="soft"] .track-action,
-:root[data-theme="light"][data-ui-contrast="soft"] .queue-action,
+:root[data-theme="light"][data-ui-contrast="soft"] .icon-btn,
 :root[data-theme="light"][data-ui-contrast="soft"] .keybind-btn,
 :root[data-theme="light"][data-ui-contrast="soft"] .eq10-preset-chip,
+:root[data-theme="light"][data-ui-contrast="soft"] .queue-clear-chip,
 :root[data-theme="light"][data-ui-contrast="soft"] .setting-row select,
+:root[data-theme="light"][data-ui-contrast="soft"] .search-input,
 :root[data-theme="light"][data-ui-contrast="soft"] #librarySort {
-  background: rgba(255, 255, 255, 0.74);
-  border-color: rgba(20, 24, 32, 0.22);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(20, 24, 32, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Unified Frosted Panels: single uniform blur on outer chrome, zero nested blur on child controls */
+:root[data-ui-contrast="strong"] .titlebar,
+:root[data-ui-contrast="strong"] .sidebar,
+:root[data-ui-contrast="strong"] .queue,
+:root[data-ui-contrast="strong"] .player-bar,
+:root[data-ui-contrast="strong"] .settings-group {
+  background-color: rgba(12, 15, 22, 0.46);
+  backdrop-filter: blur(14px);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="light"][data-ui-contrast="strong"] .titlebar,
+:root[data-theme="light"][data-ui-contrast="strong"] .sidebar,
+:root[data-theme="light"][data-ui-contrast="strong"] .queue,
+:root[data-theme="light"][data-ui-contrast="strong"] .player-bar,
+:root[data-theme="light"][data-ui-contrast="strong"] .settings-group {
+  background-color: rgba(252, 250, 246, 0.68);
+  backdrop-filter: blur(14px);
   text-shadow: none;
 }
 
 :root[data-ui-contrast="strong"] .nav-btn,
 :root[data-ui-contrast="strong"] .wb,
-:root[data-ui-contrast="strong"] .ctrl-btn,
-:root[data-ui-contrast="strong"] .track-action,
-:root[data-ui-contrast="strong"] .queue-action,
+:root[data-ui-contrast="strong"] .icon-btn,
 :root[data-ui-contrast="strong"] .keybind-btn,
 :root[data-ui-contrast="strong"] .eq10-preset-chip,
+:root[data-ui-contrast="strong"] .queue-clear-chip,
 :root[data-ui-contrast="strong"] .setting-row select,
-:root[data-ui-contrast="strong"] #librarySort,
 :root[data-ui-contrast="strong"] .search-input,
+:root[data-ui-contrast="strong"] #librarySort,
 :root[data-ui-contrast="strong"] .island-btn,
 :root[data-ui-contrast="strong"] .island-ctrl,
 :root[data-ui-contrast="strong"] .island-vol-pill {
-  background: rgba(9, 12, 18, 0.82);
-  border: 1.5px solid rgba(255, 255, 255, 0.42);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.26);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: none;
 }
 
 :root[data-theme="light"][data-ui-contrast="strong"] .nav-btn,
 :root[data-theme="light"][data-ui-contrast="strong"] .wb,
-:root[data-theme="light"][data-ui-contrast="strong"] .ctrl-btn,
-:root[data-theme="light"][data-ui-contrast="strong"] .track-action,
-:root[data-theme="light"][data-ui-contrast="strong"] .queue-action,
+:root[data-theme="light"][data-ui-contrast="strong"] .icon-btn,
 :root[data-theme="light"][data-ui-contrast="strong"] .keybind-btn,
 :root[data-theme="light"][data-ui-contrast="strong"] .eq10-preset-chip,
+:root[data-theme="light"][data-ui-contrast="strong"] .queue-clear-chip,
 :root[data-theme="light"][data-ui-contrast="strong"] .setting-row select,
-:root[data-theme="light"][data-ui-contrast="strong"] #librarySort,
 :root[data-theme="light"][data-ui-contrast="strong"] .search-input,
+:root[data-theme="light"][data-ui-contrast="strong"] #librarySort,
 :root[data-theme="light"][data-ui-contrast="strong"] .island-btn,
 :root[data-theme="light"][data-ui-contrast="strong"] .island-ctrl,
 :root[data-theme="light"][data-ui-contrast="strong"] .island-vol-pill {
-  background: rgba(255, 255, 255, 0.9);
-  border: 1.5px solid rgba(20, 24, 32, 0.36);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  text-shadow: none;
+  background: rgba(255, 255, 255, 0.36);
+  border: 1px solid rgba(20, 24, 32, 0.16);
+  box-shadow: none;
+}
+
+/* Micro action icons (↑ ↓ × and track actions): clean borderless glyphs at rest */
+:root[data-ui-contrast="soft"] .queue-action,
+:root[data-ui-contrast="soft"] .track-action,
+:root[data-ui-contrast="strong"] .queue-action,
+:root[data-ui-contrast="strong"] .track-action {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0.88;
+}
+
+:root[data-ui-contrast="soft"] .queue-action:hover:not(:disabled),
+:root[data-ui-contrast="soft"] .track-action:hover,
+:root[data-ui-contrast="strong"] .queue-action:hover:not(:disabled),
+:root[data-ui-contrast="strong"] .track-action:hover {
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 1;
+}
+
+:root[data-theme="light"][data-ui-contrast="soft"] .queue-action:hover:not(:disabled),
+:root[data-theme="light"][data-ui-contrast="soft"] .track-action:hover,
+:root[data-theme="light"][data-ui-contrast="strong"] .queue-action:hover:not(:disabled),
+:root[data-theme="light"][data-ui-contrast="strong"] .track-action:hover {
+  background: rgba(0, 0, 0, 0.08);
+  opacity: 1;
 }
 
 :root[data-ui-contrast="soft"] .nav-btn:hover,
 :root[data-ui-contrast="soft"] .wb:hover,
-:root[data-ui-contrast="soft"] .ctrl-btn:hover,
+:root[data-ui-contrast="soft"] .icon-btn:hover,
+:root[data-ui-contrast="soft"] .nav-btn.active,
 :root[data-ui-contrast="strong"] .nav-btn:hover,
 :root[data-ui-contrast="strong"] .wb:hover,
-:root[data-ui-contrast="strong"] .ctrl-btn:hover {
-  border-color: var(--red);
-  box-shadow: 0 0 0 1px var(--red-soft), 0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-:root[data-ui-contrast="soft"] .nav-btn.active,
+:root[data-ui-contrast="strong"] .icon-btn:hover,
 :root[data-ui-contrast="strong"] .nav-btn.active {
-  border-color: var(--red);
-  box-shadow: 0 0 14px var(--red-soft), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-:root[data-ui-contrast="strong"] .sidebar,
-:root[data-ui-contrast="strong"] .queue,
-:root[data-ui-contrast="strong"] .player-bar,
-:root[data-ui-contrast="strong"] .titlebar,
-:root[data-ui-contrast="strong"] .settings-group {
-  background-color: rgba(11, 14, 20, 0.72);
-  backdrop-filter: blur(18px);
-}
-
-:root[data-theme="light"][data-ui-contrast="strong"] .sidebar,
-:root[data-theme="light"][data-ui-contrast="strong"] .queue,
-:root[data-theme="light"][data-ui-contrast="strong"] .player-bar,
-:root[data-theme="light"][data-ui-contrast="strong"] .titlebar,
-:root[data-theme="light"][data-ui-contrast="strong"] .settings-group {
-  background-color: rgba(252, 250, 246, 0.84);
-  backdrop-filter: blur(18px);
+  border-color: color-mix(in srgb, var(--red) 72%, rgba(255, 255, 255, 0.35));
+  box-shadow: 0 0 12px var(--red-soft);
 }

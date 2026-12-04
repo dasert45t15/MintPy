@@ -163,6 +163,7 @@
     const playBtn = el('miniBtnPlay');
     const favBtn = el('miniBtnFav');
     const progFill = el('miniProgressFill');
+    const peekProgFill = el('miniPeekProgressFill');
     const timeEl = el('miniTime');
     const volFill = el('miniVolFill');
     const volVal = el('miniVolVal');
@@ -219,9 +220,11 @@
     if (dur > 0 && Number.isFinite(dur)) {
       const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
       if (progFill) progFill.style.width = `${pct}%`;
+      if (peekProgFill) peekProgFill.style.width = `${pct}%`;
       if (timeEl) timeEl.textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
     } else {
       if (progFill) progFill.style.width = '0%';
+      if (peekProgFill) peekProgFill.style.width = '0%';
       if (timeEl) timeEl.textContent = '0:00 / 0:00';
     }
 

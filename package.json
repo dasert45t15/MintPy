@@ -3,7 +3,7 @@
   "version": "6.2.0",
   "description": "Atmospheric Zen audio player for Windows (Native C++20/WebView2) and Android",
   "author": "Dasert (Ivan)",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "check": "node scripts/check-syntax.js",
     "test": "node --test",

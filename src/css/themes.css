@@ -102,7 +102,7 @@ body::before {
   position: fixed;
   inset: 0;
   z-index: 0;
-  border-radius: calc(var(--window-radius) + 4px);
+  border-radius: 0;
   pointer-events: none;
 }
 :root[data-style="lofi"] body::before { background: linear-gradient(160deg, #2b2018 0%, #4a3327 60%, #8a5a44 100%); }

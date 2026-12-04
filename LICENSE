@@ -1,21 +1,97 @@
-MIT License
+MintPy Non-Commercial Public License
+====================================
 
-Copyright (c) 2025 MintPy
+Copyright (c) 2025-2026 Ivan (Dasert / Volter) — MintPy Project
+Official Repository: https://github.com/dasert45t15/MintPy
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+-------------------------------------------------------------------------------
+RUSSIAN VERSION (Русская версия — имеет равную юридическую силу)
+-------------------------------------------------------------------------------
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Настоящая лицензия распространяется на программное обеспечение MintPy и все
+связанные с ним исходные коды, ресурсы, сборки и файлы документации (далее —
+«Программное обеспечение»).
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. Разрешённое некоммерческое использование
+   Любому лицу предоставляется бесплатная, неисключительная лицензия на
+   использование, копирование, изучение, модификацию и распространение
+   Программного обеспечения (в исходном или изменённом виде) ИСКЛЮЧИТЕЛЬНО
+   в личных, образовательных или общественных некоммерческих целях при
+   соблюдении всех следующих условий:
+   а) В каждой копии или существенной части Программного обеспечения должны
+      быть сохранены настоящее уведомление об авторских правах, указание
+      первоначального автора (Иван / Dasert), ссылка на официальный репозиторий
+      (https://github.com/dasert45t15/MintPy) и полный текст этой лицензии.
+   б) При внесении изменений необходимо явно указать, что код был изменён,
+      кем именно и когда, и не выдавать модифицированную версию за официальный
+      релиз MintPy.
+   в) Любая распространяемая модифицированная или производная версия должна
+      оставаться бесплатной и распространяться на тех же некоммерческих
+      условиях.
+
+2. Запрет коммерческого использования и перепродажи
+   БЕЗ ПРЕДВАРИТЕЛЬНОГО ПИСЬМЕННОГО СОГЛАСОВАНИЯ С ВЛАДЕЛЬЦЕМ ПРОЕКТА
+   (Иван / Dasert) строго запрещается:
+   а) Продавать, перепродавать, сублицензировать за плату или взимать оплату
+      (включая платный доступ, подписки и принудительные пожертвования) за
+      оригинальное или модифицированное Программное обеспечение.
+   б) Брать код Программного обеспечения (целиком или частично, в исходном или
+      изменённом виде), менять бренд/название и продавать или распространять его
+      как собственный продукт или коммерческий сервис.
+   в) Использовать Программное обеспечение прямо или косвенно в любых
+      коммерческих целях (платное распространение, монетизируемые сборки,
+      рекламные обёртки, коммерческие сервисы или внедрение в коммерческую
+      инфраструктуру организаций) без отдельного письменного разрешения
+      правообладателя.
+
+3. Отказ от гарантий и ограничение ответственности
+   ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ ПРЕДОСТАВЛЯЕТСЯ «КАК ЕСТЬ», БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ,
+   ЯВНЫХ ИЛИ ПОДРАЗУМЕВАЕМЫХ, ВКЛЮЧАЯ, ПОМИМО ПРОЧЕГО, ГАРАНТИИ ПРИГОДНОСТИ
+   ДЛЯ КОНКРЕТНОЙ ЦЕЛИ И ОТСУТСТВИЯ НАРУШЕНИЯ ПРАВ. НИ ПРИ КАКИХ ОБСТОЯТЕЛЬСТВАХ
+   АВТОР ИЛИ ПРАВООБЛАДАТЕЛИ НЕ НЕСУТ ОТВЕТСТВЕННОСТИ ЗА ЛЮБЫЕ ПРЕТЕНЗИИ,
+   УЩЕРБ ИЛИ ИНЫЕ УБЫТКИ, ВОЗНИКШИЕ В СВЯЗИ С ПРОГРАММНЫМ ОБЕСПЕЧЕНИЕМ ИЛИ ЕГО
+   ИСПОЛЬЗОВАНИЕМ.
+
+-------------------------------------------------------------------------------
+ENGLISH VERSION
+-------------------------------------------------------------------------------
+
+This License governs the MintPy software, source code, visual assets, builds,
+and associated documentation files (the "Software").
+
+1. Permitted Non-Commercial Use
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this Software to use, copy, study, modify, and redistribute the Software
+   (in original or modified form) SOLELY for personal, educational, or community
+   non-commercial purposes, subject to all of the following conditions:
+   a) This copyright notice, original author attribution (Ivan / Dasert), link to
+      the official repository (https://github.com/dasert45t15/MintPy), and full
+      text of this License must be preserved in all copies or substantial portions
+      of the Software.
+   b) Any modified version must include prominent notices stating what was
+      changed and must not impersonate official MintPy releases or misrepresent
+      original authorship.
+   c) Any redistributed modified or derivative work must remain free of charge
+      and governed by the same non-commercial terms.
+
+2. Prohibition of Commercial Use, Rebranding & Sale
+   WITHOUT PRIOR WRITTEN PERMISSION FROM THE PROJECT OWNER (Ivan / Dasert),
+   you are strictly prohibited from:
+   a) Selling, reselling, sublicensing for a fee, or charging money/paywalls for
+      the Software or any modified or derivative version.
+   b) Taking any part of the Software (original or modified), rebranding it, and
+      distributing, publishing, or selling it as your own product or commercial
+      offering.
+   c) Using the Software directly or indirectly for any commercial purpose
+      (including paid bundles, ad-monetized wrappers, commercial SaaS, or
+      commercial organizational deployment) without a separate written agreement
+      with the Owner.
+
+3. Disclaimer of Warranty & Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+   THE SOFTWARE.

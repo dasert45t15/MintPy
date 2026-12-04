@@ -24,6 +24,7 @@ const shuffleBtn = $('#shuffleBtn'), repeatBtn = $('#repeatBtn');
 const previewSettings = {
   language: 'ru',
   opacity: 1,
+  uiOpacity: 1,
   vinylOpacity: 1,
   appearance: 'system',
   accentColor: 'blue-purple',
@@ -1146,6 +1147,10 @@ function applySettings(s) {
   window.MintPyI18n?.setLang?.(nextLang);
 
   bridge.setOpacity(s.opacity);
+  const uiOp = (typeof s.uiOpacity === 'number' && Number.isFinite(s.uiOpacity))
+    ? Math.min(1, Math.max(0.15, s.uiOpacity))
+    : 1;
+  root.style.setProperty('--ui-opacity', String(uiOp));
   const vOp = (typeof s.vinylOpacity === 'number' && Number.isFinite(s.vinylOpacity))
     ? Math.min(1, Math.max(0, s.vinylOpacity))
     : 1;
@@ -1340,6 +1345,9 @@ function renderSettings() {
   const s = {
     ...raw,
     opacity: Math.min(1, Math.max(0.15, Number(raw.opacity) || 1)),
+    uiOpacity: (typeof raw.uiOpacity === 'number' && Number.isFinite(raw.uiOpacity))
+      ? Math.min(1, Math.max(0.15, raw.uiOpacity))
+      : 1,
     vinylOpacity: (typeof raw.vinylOpacity === 'number' && Number.isFinite(raw.vinylOpacity))
       ? Math.min(1, Math.max(0, raw.vinylOpacity))
       : 1,
@@ -1402,6 +1410,13 @@ function renderSettings() {
         <div style="display:flex;align-items:center;gap:10px;">
           <input type="range" id="setOpacity" min="0.15" max="1" step="0.05" value="${s.opacity}">
           <span class="setting-val" id="opacityVal">${Math.round(s.opacity * 100)}%</span>
+        </div>
+      </div>
+      <div class="setting-row">
+        <label>${tr('set_ui_opacity')}</label>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <input type="range" id="setUiOpacity" min="0.15" max="1" step="0.05" value="${s.uiOpacity}">
+          <span class="setting-val" id="uiOpacityVal">${Math.round(s.uiOpacity * 100)}%</span>
         </div>
       </div>
       <div class="setting-row">
@@ -1751,6 +1766,17 @@ function renderSettings() {
     applySettings(cur);
     debounceSave(cur);
   };
+
+  const uiOpacityInp = $('#setUiOpacity');
+  if (uiOpacityInp) {
+    uiOpacityInp.oninput = function () {
+      const val = Math.min(1, Math.max(0.15, parseFloat(this.value) || 1));
+      $('#uiOpacityVal').textContent = Math.round(val * 100) + '%';
+      cur.uiOpacity = val;
+      applySettings(cur);
+      debounceSave(cur);
+    };
+  }
 
   const vinylOpacityInp = $('#setVinylOpacity');
   if (vinylOpacityInp) {

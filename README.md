@@ -10,7 +10,7 @@
 [![Desktop](https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20WebView2-00599C?style=flat-square&logo=cplusplus)](native/CMakeLists.txt)
 [![Android](https://img.shields.io/badge/Android-Java%20Service%20%2B%20IndexedDB-3DDC84?style=flat-square&logo=android)](android/AndroidManifest.xml)
 [![Version](https://img.shields.io/badge/version-6.2.0-emerald?style=flat-square)](../../releases)
-[![License](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-Non--Commercial-orange?style=flat-square)](LICENSE)
 
 [Скачать релиз](../../releases) · [Возможности](#возможности) · [Архитектура проекта](#архитектура-и-структура-проекта) · [Сборка и тесты](#разработка-и-сборка)
 
@@ -118,5 +118,5 @@ npm run build:all
 
 ## Автор и Лицензия
 
-- **Автор и создатель проекта**: **Иван** ([Dasert](https://github.com/dasert45t15) / **Волтер**).
-- Лицензия: **MIT** ([LICENSE](LICENSE)).
+- **Автор и владелец проекта**: **Иван** ([Dasert](https://github.com/dasert45t15) / **Волтер**).
+- Лицензия: **MintPy Non-Commercial Public License** ([LICENSE](LICENSE)) — свободное бесплатное использование; продажа, выдача изменённого кода за собственный продукт и любое коммерческое использование без письменного согласования с владельцем проекта запрещены.
