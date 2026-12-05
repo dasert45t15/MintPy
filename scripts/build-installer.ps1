@@ -62,9 +62,13 @@ $StubExe = Join-Path $env:TEMP ("mintpy_setup_stub_" + [guid]::NewGuid().ToStrin
 
 try {
   Write-Host "Compiling MintPy v$Version rounded Zen Setup using $Gpp..."
+  $VerParts = $Version.Split('.')
+  $vMaj = if ($VerParts.Length -ge 1) { [int]$VerParts[0] } else { 6 }
+  $vMin = if ($VerParts.Length -ge 2) { [int]$VerParts[1] } else { 0 }
+  $vPat = if ($VerParts.Length -ge 3) { [int]($VerParts[2] -replace '[^0-9].*','') } else { 0 }
   $Sources = @($SetupSrc)
   if ((Test-Path $Windres) -and (Test-Path $SetupRc)) {
-    & $Windres -I (Split-Path $SetupRc) -i $SetupRc -O coff -o $SetupRes
+    & $Windres "-DVER_MAJOR=$vMaj" "-DVER_MINOR=$vMin" "-DVER_PATCH=$vPat" -I (Split-Path $SetupRc) -i $SetupRc -O coff -o $SetupRes
     if ($LASTEXITCODE -eq 0 -and (Test-Path $SetupRes)) {
       $Sources += $SetupRes
     }

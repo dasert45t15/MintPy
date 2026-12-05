@@ -41,8 +41,13 @@ $RcFile = Join-Path $NativeDir "res\resource.rc"
 $ResFile = Join-Path $NativeDir "res\resource.res"
 
 if ((Test-Path $Windres) -and (Test-Path $RcFile)) {
-  Write-Host "Compiling Windows resource icon with windres..."
-  & $Windres -I (Split-Path $RcFile) -i $RcFile -O coff -o $ResFile
+  Write-Host "Compiling Windows resource icon, manifest, and VersionInfo with windres..."
+  $Pkg = Get-Content (Join-Path $Root "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+  $VerParts = ([string]$Pkg.version).Split('.')
+  $vMaj = if ($VerParts.Length -ge 1) { [int]$VerParts[0] } else { 6 }
+  $vMin = if ($VerParts.Length -ge 2) { [int]$VerParts[1] } else { 0 }
+  $vPat = if ($VerParts.Length -ge 3) { [int]($VerParts[2] -replace '[^0-9].*','') } else { 0 }
+  & $Windres "-DVER_MAJOR=$vMaj" "-DVER_MINOR=$vMin" "-DVER_PATCH=$vPat" -I (Split-Path $RcFile) -i $RcFile -O coff -o $ResFile
   if ($LASTEXITCODE -eq 0 -and (Test-Path $ResFile)) {
     $Sources += $ResFile
   }
