@@ -248,10 +248,16 @@ body.custom-video-bg #sakura-canvas, body.static-wallpaper-bg #sakura-canvas { o
   box-shadow: 0 0 0 3px var(--red-soft);
 }
 .track-row { grid-template-columns: 30px minmax(0,1fr) 50px 34px 34px 34px; }
-#historyList .track-row, .track-row:has(.history-remove-btn) { grid-template-columns: 30px minmax(0,1fr) 50px 34px 34px 34px 34px; }
+.track-row:has(.cache-btn),
+#historyList .track-row,
+#plDetailList .track-row,
+.track-row:has(.history-remove-btn),
+.track-row:has(.playlist-remove-btn) { grid-template-columns: 30px minmax(0,1fr) 50px 34px 34px 34px 34px; }
+.track-row:has(.cache-btn):has(.history-remove-btn),
+.track-row:has(.cache-btn):has(.playlist-remove-btn) { grid-template-columns: 30px minmax(0,1fr) 50px 34px 34px 34px 34px 34px; }
 .track-action { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; font: 600 15px sans-serif; }
-.track-action.fav-btn, .track-action.pl-add-btn, .track-action.history-remove-btn { border-radius: 50%; color: var(--fav-muted); }
-.track-action.fav-btn:hover, .track-action.pl-add-btn:hover, .track-action.play-next-btn:hover, .track-action.history-remove-btn:hover { color: var(--red); background: var(--red-soft); }
+.track-action.fav-btn, .track-action.pl-add-btn, .track-action.history-remove-btn, .track-action.playlist-remove-btn { border-radius: 50%; color: var(--fav-muted); }
+.track-action.fav-btn:hover, .track-action.pl-add-btn:hover, .track-action.play-next-btn:hover, .track-action.history-remove-btn:hover, .track-action.playlist-remove-btn:hover { color: var(--red); background: var(--red-soft); }
 .track-action.fav-btn.faved { color: var(--red); }
 .track-action .ico { width: 16px; height: 16px; }
 .sound-range { width: min(260px, 52%); display: flex; align-items: center; gap: 10px; }

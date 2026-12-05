@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D4?style=flat-square&logo=windows)](../../releases)
 [![Desktop](https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20WebView2-00599C?style=flat-square&logo=cplusplus)](native/CMakeLists.txt)
 [![Android](https://img.shields.io/badge/Android-Java%20Service%20%2B%20IndexedDB-3DDC84?style=flat-square&logo=android)](android/AndroidManifest.xml)
-[![Version](https://img.shields.io/badge/version-6.2.0-emerald?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/version-6.2.1-emerald?style=flat-square)](../../releases)
 [![License](https://img.shields.io/badge/license-Non--Commercial-orange?style=flat-square)](LICENSE)
 
 [Скачать релиз](../../releases) · [Возможности](#возможности) · [Архитектура проекта](#архитектура-и-структура-проекта) · [Сборка и тесты](#разработка-и-сборка)
@@ -18,7 +18,7 @@
 
 ---
 
-**MintPy v6.2.0** — лёгкий модульный аудиоплеер с нулевыми внешними `npm`-зависимостями: нативный клиент для Windows (`~5.3 МБ` C++20 + WebView2) и приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService`, офлайн-кэшем и `IndexedDB`). Объединяет локальную фонотеку, музыкальный поиск и волну похожих треков YouTube Music без мусорных роликов, импорт плейлистов, Wi-Fi QR-синхронизацию, 10-полосный Hi-Fi эквалайзер, плавающий Dynamic Island и живые видео/WebGL-обои.
+**MintPy v6.2.1** — лёгкий модульный аудиоплеер с нулевыми внешними `npm`-зависимостями: нативный клиент для Windows (`~5.3 МБ` C++20 + WebView2) и приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService`, офлайн-кэшем и `IndexedDB`). Объединяет локальную фонотеку, музыкальный поиск и волну похожих треков YouTube Music без мусорных роликов, импорт плейлистов, Wi-Fi QR-синхронизацию, 10-полосный Hi-Fi эквалайзер, плавающий Dynamic Island и живые видео/WebGL-обои.
 
 ---
 
@@ -45,8 +45,8 @@
 Готовые сборки на странице [Releases](../../releases):
 
 - **`MintPy-Setup.exe`** — компактный установщик Windows x64.
-- **`MintPy-Portable-v6.2.0-win64.zip`** — портативная версия для Windows x64 без установки.
-- **`MintPy-v6.2.0.apk`** — подписанный APK для Android 7.0+ (схемы подписи `v2/v3`).
+- **`MintPy-Portable-v6.2.1-win64.zip`** — портативная версия для Windows x64 без установки.
+- **`MintPy-v6.2.1.apk`** — подписанный APK для Android 7.0+ (схемы подписи `v2/v3`).
 
 ---
 
@@ -107,8 +107,8 @@ npm test
 
 # Сборка отдельных платформ
 npm run build:native      # -> releases/MintPy-Native.exe
-npm run build:installer   # -> releases/MintPy-Setup.exe + releases/MintPy-Portable-v6.2.0-win64.zip
-npm run build:apk         # -> releases/MintPy-v6.2.0.apk
+npm run build:installer   # -> releases/MintPy-Setup.exe + releases/MintPy-Portable-v6.2.1-win64.zip
+npm run build:apk         # -> releases/MintPy-v6.2.1.apk
 
 # Полная проверка и сборка всех релизов одной командой
 npm run build:all

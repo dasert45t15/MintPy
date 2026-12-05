@@ -1,5 +1,5 @@
 // ============================================================================
-// MintPy Desktop Player Controller — v6.2.0
+// MintPy Desktop Player Controller — v6.2.1
 // ============================================================================
 const deckA = new Audio(), deckB = new Audio();
 let audio = deckA, spareAudio = deckB;
@@ -1588,7 +1588,7 @@ function renderSettings() {
   const themeThumbUrl = `../assets/themes/${curStyle}-${effTheme}-bg.jpg`;
   const eqBandsMeta = window.MintPyEQ ? window.MintPyEQ.BANDS : [];
   const eqPresets = window.MintPyEQ ? window.MintPyEQ.PRESETS : {};
-  const ver = window.MintPyUtils?.VERSION || '6.2.0';
+  const ver = window.MintPyUtils?.VERSION || '6.2.1';
   const savedWps = Array.isArray(s.savedWallpapers) ? s.savedWallpapers : [];
 
   contentInner.innerHTML = `
@@ -2685,7 +2685,7 @@ function scheduleStartupUpdateCheck() {
   if (_startupUpdateChecked) return;
   _startupUpdateChecked = true;
   if (uiSettings.autoCheckUpdates === false || !bridge.checkAppUpdate) return;
-  const curVer = window.MintPyUtils?.VERSION || '6.2.0';
+  const curVer = window.MintPyUtils?.VERSION || '6.2.1';
   setTimeout(async () => {
     try {
       if (uiSettings.autoCheckUpdates === false) return;
@@ -2699,7 +2699,7 @@ function scheduleStartupUpdateCheck() {
 
 function showUpdateModal(info) {
   if (!info || document.querySelector('.update-modal-overlay')) return;
-  const curVer = String(info.currentVersion || window.MintPyUtils?.VERSION || '6.2.0').replace(/^v/i, '');
+  const curVer = String(info.currentVersion || window.MintPyUtils?.VERSION || '6.2.1').replace(/^v/i, '');
   const newVer = String(info.latestVersion || '').replace(/^v/i, '');
   const releaseUrl = info.url || info.htmlUrl || 'https://github.com/dasert45t15/MintPy/releases/latest';
   const rawNotes = String(info.notes || '').trim();
@@ -3552,6 +3552,7 @@ function buildTrackRowHtml(t, i, source) {
       <button class="track-action pl-add-btn" data-id="${escHtml(t.id)}" title="${tr('act_add_pl')}">${icon('plus')}</button>
       <button class="track-action play-next-btn" data-id="${escHtml(t.id)}" title="${tr('act_play_next')}">↥</button>
       ${source === 'history' ? `<button class="track-action history-remove-btn" data-id="${escHtml(t.id)}" title="${tr('act_remove_hist')}">${icon('close')}</button>` : ''}
+      ${source === 'playlist' ? `<button class="track-action playlist-remove-btn" data-id="${escHtml(t.id)}" title="${tr('act_remove_pl')}">${icon('close')}</button>` : ''}
     </div>`;
 }
 
@@ -3632,6 +3633,33 @@ function renderTrackList(container, tracks, source) {
           }
         });
         if (!tracks.length) container.innerHTML = `<div class="empty">${tr('hist_empty')}</div>`;
+      }, 180);
+      return;
+    }
+
+    if (e.target.closest('.playlist-remove-btn')) {
+      const track = tracks[idx];
+      if (!track || !window._plId) return;
+      await bridge.removeFromPlaylist(window._plId, track.id);
+      tracks.splice(idx, 1);
+      window._plTracks = tracks;
+      showToast(tr('pl_removed_toast'), 'info');
+      row.classList.add('row-removing');
+      setTimeout(() => {
+        row.remove();
+        container.querySelectorAll('.track-row').forEach((r, i) => {
+          r.dataset.index = i;
+          const numEl = r.querySelector('.num');
+          if (numEl) {
+            numEl.dataset.num = String(i + 1);
+            if (!r.classList.contains('playing-row')) numEl.textContent = String(i + 1);
+          }
+        });
+        if (!tracks.length) {
+          container.innerHTML = `<div class="empty">${tr('pl_detail_empty')}</div>`;
+          const playAllBtn = $('#playAllPlBtn');
+          if (playAllBtn) playAllBtn.remove();
+        }
       }, 180);
       return;
     }
