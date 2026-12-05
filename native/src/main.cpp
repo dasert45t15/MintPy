@@ -55,6 +55,8 @@ constexpr UINT WM_MINTPY_ISLAND_TICK = WM_APP + 4;
 
 constexpr int HK_GLOBAL_MUTE = 200;
 constexpr int HK_GLOBAL_ISLAND = 201;
+constexpr int HK_GLOBAL_NEXT = 202;
+constexpr int HK_GLOBAL_PREV = 203;
 
 constexpr int TRAY_ID_OPEN = 1001;
 constexpr int TRAY_ID_PLAYPAUSE = 1002;
@@ -94,6 +96,8 @@ struct AppState {
   bool start_in_mini = false;
   bool mute_hotkey_registered = false;
   bool island_hotkey_registered = false;
+  bool next_hotkey_registered = false;
+  bool prev_hotkey_registered = false;
 
   std::atomic<bool> shutting_down{false};
   std::atomic<int> active_workers{0};
@@ -603,15 +607,25 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       return;
     }
 
-    if (op == "set-global-mute" || op == "set-global-island-hotkey") {
-      const bool is_island_hk = (op == "set-global-island-hotkey");
+    if (op == "set-global-mute" || op == "set-global-island-hotkey" ||
+        op == "set-global-next-hotkey" || op == "set-global-prev-hotkey") {
       std::string acc = mintpy::jstr(args, "acc", "");
-      run_on_ui([id, acc, is_island_hk]() {
-        int hk_id = is_island_hk ? HK_GLOBAL_ISLAND : HK_GLOBAL_MUTE;
-        bool& reg_flag = is_island_hk ? g_app->island_hotkey_registered : g_app->mute_hotkey_registered;
-        if (reg_flag) {
+      run_on_ui([id, acc, op]() {
+        int hk_id = HK_GLOBAL_MUTE;
+        bool* reg_flag = &g_app->mute_hotkey_registered;
+        if (op == "set-global-island-hotkey") {
+          hk_id = HK_GLOBAL_ISLAND;
+          reg_flag = &g_app->island_hotkey_registered;
+        } else if (op == "set-global-next-hotkey") {
+          hk_id = HK_GLOBAL_NEXT;
+          reg_flag = &g_app->next_hotkey_registered;
+        } else if (op == "set-global-prev-hotkey") {
+          hk_id = HK_GLOBAL_PREV;
+          reg_flag = &g_app->prev_hotkey_registered;
+        }
+        if (*reg_flag) {
           UnregisterHotKey(g_app->hwnd, hk_id);
-          reg_flag = false;
+          *reg_flag = false;
         }
         if (acc.empty()) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}}}});
@@ -626,7 +640,7 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Shortcut already in use"}}}});
           return;
         }
-        reg_flag = true;
+        *reg_flag = true;
         post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}}}});
       });
       return;
@@ -1115,6 +1129,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
     case WM_HOTKEY:
       if (wParam == HK_GLOBAL_MUTE) emit_event("global-mute-triggered");
       else if (wParam == HK_GLOBAL_ISLAND) emit_event("global-island-triggered");
+      else if (wParam == HK_GLOBAL_NEXT) emit_event("global-next-triggered");
+      else if (wParam == HK_GLOBAL_PREV) emit_event("global-prev-triggered");
       return 0;
 
     case WM_MINTPY_POST_JSON: {
@@ -1174,6 +1190,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
       if (g_app && g_app->island) g_app->island->shutdown();
       if (g_app && g_app->mute_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_MUTE);
       if (g_app && g_app->island_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_ISLAND);
+      if (g_app && g_app->next_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_NEXT);
+      if (g_app && g_app->prev_hotkey_registered) UnregisterHotKey(hwnd, HK_GLOBAL_PREV);
       if (g_app && g_app->tray_added) Shell_NotifyIconW(NIM_DELETE, &g_app->nid);
       PostQuitMessage(0);
       return 0;

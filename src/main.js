@@ -5,7 +5,11 @@ const deckA = new Audio(), deckB = new Audio();
 let audio = deckA, spareAudio = deckB;
 const deckNodes = new Map();
 let crossfadePreparing = false, crossfadeToken = 0, crossfadePromise = null, crossfadeAttemptTrackId = null, normalizeTimer = null, normalizerGain = 1, lastHistoryTrackId = null, lastHistoryAt = 0;
-let queue = [], currentIndex = -1, isPlaying = false, isShuffle = false, isRepeat = false, currentTrack = null, currentView = 'home';
+let queue = [], currentIndex = -1, isPlaying = false, isShuffle = false, repeatMode = 'off', currentTrack = null, currentView = 'home';
+try {
+  const savedRepeat = localStorage.getItem('mintpy-repeat-mode');
+  if (savedRepeat === 'off' || savedRepeat === 'all' || savedRepeat === 'one') repeatMode = savedRepeat;
+} catch (_) {}
 let consecutiveFailures = 0;
 let audioCtx = null, gainNode = null, volPercent = 80, analyser = null, isMuted = false;
 
@@ -55,6 +59,8 @@ const previewSettings = {
   uiButtonHighlight: 'off',
   uiFontFamily: 'default',
   uiFontColor: '',
+  uiNavColor: '',
+  autoCheckUpdates: true,
   discordRpcEnabled: true
 };
 let uiSettings = { ...previewSettings };
@@ -127,6 +133,10 @@ const bridge = window.api || {
   onGlobalMute: () => {},
   setGlobalIslandHotkey: async () => ({ ok: true }),
   onGlobalIsland: () => {},
+  setGlobalNextHotkey: async () => ({ ok: true }),
+  onGlobalNext: () => {},
+  setGlobalPrevHotkey: async () => ({ ok: true }),
+  onGlobalPrev: () => {},
   getLaunchMode: async () => 'normal',
   getAutostart: async () => ({ enabled: false, mode: 'normal' }),
   setAutostart: async () => false,
@@ -200,7 +210,7 @@ setupAudio();
 setupDesktopMediaSession();
 bindUI();
 renderView('home');
-loadAndApplySettings();
+loadAndApplySettings().then(() => scheduleStartupUpdateCheck());
 refreshFavIds();
 refreshCacheInfo();
 restorePlaybackQueue();
@@ -228,9 +238,101 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', asy
   if ((settings.appearance || 'system') === 'system') applySettings(settings);
 });
 
+const CYRILLIC_TO_LATIN = {
+  'й': 'Q', 'ц': 'W', 'у': 'E', 'к': 'R', 'е': 'T', 'н': 'Y', 'г': 'U', 'ш': 'I', 'щ': 'O', 'з': 'P', 'х': '[', 'ъ': ']',
+  'ф': 'A', 'ы': 'S', 'в': 'D', 'а': 'F', 'п': 'G', 'р': 'H', 'о': 'J', 'л': 'K', 'д': 'L', 'ж': ';', 'э': "'",
+  'я': 'Z', 'ч': 'X', 'с': 'C', 'м': 'V', 'и': 'B', 'т': 'N', 'ь': 'M', 'б': ',', 'ю': '.', 'ё': '`'
+};
+
+const CODE_TO_BIND_KEY = {
+  Space: 'Space',
+  ArrowUp: 'ArrowUp',
+  ArrowDown: 'ArrowDown',
+  ArrowLeft: 'ArrowLeft',
+  ArrowRight: 'ArrowRight',
+  MediaTrackNext: 'MediaNextTrack',
+  MediaTrackPrevious: 'MediaPrevTrack',
+  MediaPlayPause: 'MediaPlayPause',
+  MediaStop: 'MediaStop',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Minus: '-',
+  Equal: '=',
+  Backquote: '`',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  Home: 'Home',
+  End: 'End',
+  Insert: 'Insert',
+  Delete: 'Delete',
+  Tab: 'Tab',
+  Enter: 'Enter',
+  NumpadEnter: 'Enter',
+  Backspace: 'Backspace'
+};
+
+function isModifierKeyEvent(e) {
+  if (!e) return true;
+  if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return true;
+  if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code || '')) return true;
+  return false;
+}
+
+function eventToBindKey(e) {
+  if (!e) return '';
+  const parts = [];
+  if (e.ctrlKey) parts.push('Control');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.metaKey) parts.push('Super');
+
+  const code = String(e.code || '');
+  let base = '';
+  if (/^Key([A-Z])$/.test(code)) {
+    base = code.slice(3);
+  } else if (/^Digit([0-9])$/.test(code)) {
+    base = code.slice(5);
+  } else if (/^Numpad([0-9])$/.test(code)) {
+    base = code;
+  } else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
+    base = code;
+  } else if (CODE_TO_BIND_KEY[code]) {
+    base = CODE_TO_BIND_KEY[code];
+  } else if (e.key === ' ') {
+    base = 'Space';
+  } else {
+    const rawKey = String(e.key || '');
+    const low = rawKey.toLowerCase();
+    if (CYRILLIC_TO_LATIN[low]) base = CYRILLIC_TO_LATIN[low];
+    else if (rawKey.length === 1) base = rawKey.toUpperCase();
+    else base = rawKey;
+  }
+
+  return base ? [...parts, base].join('+') : '';
+}
+
 function normalizeKey(k) {
   if (!k || typeof k !== 'string') return '';
-  return k.replace(/\bKey([A-Za-z0-9])\b/g, '$1');
+  return k.split('+').map((raw) => {
+    let tok = raw.trim().replace(/\bKey([A-Za-z0-9])\b/g, '$1');
+    const low = tok.toLowerCase();
+    if (low === 'ctrl' || low === 'control') return 'Control';
+    if (low === 'alt') return 'Alt';
+    if (low === 'shift') return 'Shift';
+    if (low === 'super' || low === 'meta') return 'Super';
+    if (low === 'space') return 'Space';
+    if (low === 'mediatracknext' || low === 'medianexttrack') return 'MediaNextTrack';
+    if (low === 'mediatrackprevious' || low === 'mediaprevtrack') return 'MediaPrevTrack';
+    if (CYRILLIC_TO_LATIN[low]) return CYRILLIC_TO_LATIN[low];
+    if (tok.length === 1) return tok.toUpperCase();
+    return tok;
+  }).filter(Boolean).join('+');
 }
 
 const defaultKeys = {
@@ -266,16 +368,14 @@ async function loadKeybinds() {
 loadKeybinds();
 if (bridge.onGlobalMute) bridge.onGlobalMute(() => toggleMute());
 if (bridge.onGlobalIsland) bridge.onGlobalIsland(() => toggleIslandMode());
+if (bridge.onGlobalNext) bridge.onGlobalNext(() => nextTrack());
+if (bridge.onGlobalPrev) bridge.onGlobalPrev(() => prevTrack());
 
 document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-  const parts = [];
-  if (e.ctrlKey) parts.push('Control');
-  if (e.altKey) parts.push('Alt');
-  if (e.shiftKey) parts.push('Shift');
-  if (e.metaKey) parts.push('Super');
-  const base = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  const key = [...parts, base].join('+');
+  if (isModifierKeyEvent(e)) return;
+  const key = eventToBindKey(e);
+  if (!key) return;
   const normKey = normalizeKey(key);
   const act = Object.entries(keybinds).find(([, k]) => normalizeKey(k) === normKey)?.[0];
   if (!act) return;
@@ -444,12 +544,12 @@ function setupAudio() {
         const pending = crossfadePromise;
         pending.finally(() => {
           if (deck === audio && deck.ended) {
-            if (isRepeat) playCurrent(); else nextTrack();
+            handleTrackEnded();
           }
         });
         return;
       }
-      if (isRepeat) playCurrent(); else nextTrack();
+      handleTrackEnded();
     };
     deck.onerror = () => {
       if (deck !== audio) return;
@@ -593,16 +693,21 @@ function cancelCrossfade() {
 }
 
 async function checkAndPreloadNextTrack() {
-  if (isRepeat) return;
+  if (repeatMode === 'one') return;
   if (!isPlaying || !audio.duration || !Number.isFinite(audio.duration) || currentIndex < 0) return;
   const remaining = audio.duration - audio.currentTime;
 
-  if (currentIndex + 1 >= queue.length && remaining <= 25) {
+  if (repeatMode === 'off' && currentIndex + 1 >= queue.length && remaining <= 25) {
     await maybeAutoQueueRecommended();
   }
 
-  if (currentIndex + 1 >= queue.length) return;
-  const nextTrackData = queue[currentIndex + 1];
+  if (!queue.length) return;
+  let nextIndex = -1;
+  if (currentIndex + 1 < queue.length) nextIndex = currentIndex + 1;
+  else if (repeatMode === 'all' && queue.length > 1) nextIndex = 0;
+  if (nextIndex < 0) return;
+
+  const nextTrackData = queue[nextIndex];
   if (!nextTrackData || !nextTrackData.id) return;
 
   if (preloadedTrack && preloadedTrack.id === nextTrackData.id && spareAudio.src) return;
@@ -638,17 +743,21 @@ async function checkAndPreloadNextTrack() {
 }
 
 async function maybeCrossfade() {
-  if (isRepeat) return;
+  if (repeatMode === 'one') return;
   const seconds = Number(uiSettings.crossfadeSeconds ?? 5);
   if (seconds <= 0) return;
-  if (crossfadePreparing || crossfadeAttemptTrackId === currentTrack?.id || !isPlaying || !audio.duration || !Number.isFinite(audio.duration) || currentIndex < 0 || currentIndex + 1 >= queue.length) return;
+  if (crossfadePreparing || crossfadeAttemptTrackId === currentTrack?.id || !isPlaying || !audio.duration || !Number.isFinite(audio.duration) || currentIndex < 0 || !queue.length) return;
+  let nextIndex = -1;
+  if (currentIndex + 1 < queue.length) nextIndex = currentIndex + 1;
+  else if (repeatMode === 'all' && queue.length > 1) nextIndex = 0;
+  if (nextIndex < 0) return;
   const remaining = audio.duration - audio.currentTime;
   if (remaining > seconds) return;
 
   crossfadePreparing = true;
   crossfadeAttemptTrackId = currentTrack?.id || null;
   const token = crossfadeToken;
-  const from = audio, to = spareAudio, fromIndex = currentIndex, nextIndex = currentIndex + 1, nextTrackData = queue[nextIndex];
+  const from = audio, to = spareAudio, fromIndex = currentIndex, nextTrackData = queue[nextIndex];
 
   crossfadePromise = (async () => {
     try {
@@ -956,11 +1065,63 @@ function toggleShuffle() {
   renderQueue();
 }
 
-function toggleRepeat() {
-  isRepeat = !isRepeat;
-  repeatBtn.classList.toggle('active', isRepeat);
+function handleTrackEnded() {
+  if (!queue.length) {
+    isPlaying = false;
+    updateUI();
+    return;
+  }
+  if (repeatMode === 'one') {
+    playCurrent();
+    return;
+  }
+  if (repeatMode === 'all') {
+    currentIndex = (currentIndex + 1) % queue.length;
+    playTrack(queue[currentIndex], currentIndex);
+    return;
+  }
+  if (currentIndex + 1 < queue.length) {
+    currentIndex++;
+    playTrack(queue[currentIndex], currentIndex);
+    return;
+  }
+  if (uiSettings.smartQueueEnabled !== false) {
+    const prevLen = queue.length;
+    maybeAutoQueueRecommended().then(() => {
+      if (queue.length > prevLen) {
+        currentIndex = prevLen;
+        playTrack(queue[currentIndex], currentIndex);
+      } else {
+        isPlaying = false;
+        updateUI();
+      }
+    }).catch(() => {
+      isPlaying = false;
+      updateUI();
+    });
+    return;
+  }
+  isPlaying = false;
+  updateUI();
+}
+
+function syncRepeatBtnUI() {
+  if (!repeatBtn) return;
+  repeatBtn.classList.toggle('active', repeatMode !== 'off');
+  repeatBtn.classList.toggle('repeat-all', repeatMode === 'all');
+  repeatBtn.classList.toggle('repeat-one', repeatMode === 'one');
+  repeatBtn.title = tr('repeat_' + repeatMode);
   if (audio) audio.loop = false;
   if (spareAudio) spareAudio.loop = false;
+}
+
+function toggleRepeat() {
+  if (repeatMode === 'off') repeatMode = 'all';
+  else if (repeatMode === 'all') repeatMode = 'one';
+  else repeatMode = 'off';
+  try { localStorage.setItem('mintpy-repeat-mode', repeatMode); } catch (_) {}
+  syncRepeatBtnUI();
+  showToast(tr('repeat_' + repeatMode), 'info');
 }
 
 function shuffleQueue() {
@@ -988,6 +1149,7 @@ function bindUI() {
   if (bottomVinyl) bottomVinyl.onclick = () => togglePlay();
   shuffleBtn.onclick = toggleShuffle;
   repeatBtn.onclick = toggleRepeat;
+  syncRepeatBtnUI();
   seekBar.onmousedown = (e) => { if (audio.duration && isFinite(audio.duration)) { seekDragging = true; seek(e); } };
   seekBar.addEventListener('touchstart', (e) => { if (audio.duration && isFinite(audio.duration)) { seekDragging = true; seek(e); } }, { passive: true });
   volBar.onmousedown = (e) => { volDragging = true; setVol(e); };
@@ -1162,6 +1324,15 @@ function applySettings(s) {
     root.style.removeProperty('--fav-muted');
   }
 
+  const validNavColor = typeof s.uiNavColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.uiNavColor) ? s.uiNavColor : '';
+  if (validNavColor) {
+    root.dataset.uiNavColor = 'custom';
+    root.style.setProperty('--ui-nav-color', validNavColor);
+  } else {
+    delete root.dataset.uiNavColor;
+    root.style.removeProperty('--ui-nav-color');
+  }
+
   const prevLang = window.MintPyI18n?.getLang?.() || 'ru';
   const nextLang = s.language === 'en' ? 'en' : 'ru';
   window.MintPyI18n?.setLang?.(nextLang);
@@ -1217,6 +1388,7 @@ function applySettings(s) {
   if (prevLang !== nextLang) {
     renderQueue();
     updateUI();
+    syncRepeatBtnUI();
   }
 }
 
@@ -1337,6 +1509,8 @@ function applyStylePhrases(style) {
 
 let _lastMuteBind;
 let _lastIslandBind;
+let _lastNextBind;
+let _lastPrevBind;
 async function syncGlobalMute(announce = false) {
   const bind = normalizeKey(keybinds['mute-toggle'] || '');
   if (bind !== _lastMuteBind) {
@@ -1354,6 +1528,24 @@ async function syncGlobalMute(announce = false) {
     try {
       const r = await bridge.setGlobalIslandHotkey?.(islandBind || null);
       if (announce && islandBind && r && !r.ok) showError('Global Island hotkey unavailable: ' + r.error);
+    } catch (_) {}
+  }
+  const nextBind = normalizeKey(keybinds['next-track'] || '');
+  if (nextBind !== _lastNextBind) {
+    _lastNextBind = nextBind;
+    try {
+      const r = await bridge.setGlobalNextHotkey?.(nextBind || null);
+      const isMediaDefault = nextBind === 'MediaNextTrack';
+      if (announce && nextBind && !isMediaDefault && r && !r.ok) showError('Global Next Track hotkey unavailable: ' + r.error);
+    } catch (_) {}
+  }
+  const prevBind = normalizeKey(keybinds['prev-track'] || '');
+  if (prevBind !== _lastPrevBind) {
+    _lastPrevBind = prevBind;
+    try {
+      const r = await bridge.setGlobalPrevHotkey?.(prevBind || null);
+      const isMediaDefault = prevBind === 'MediaPrevTrack';
+      if (announce && prevBind && !isMediaDefault && r && !r.ok) showError('Global Prev Track hotkey unavailable: ' + r.error);
     } catch (_) {}
   }
 }
@@ -1478,6 +1670,16 @@ function renderSettings() {
           ).join('')}
           <input type="color" id="setUiFontColor" value="${/^#[0-9a-fA-F]{6}$/.test(s.uiFontColor || '') ? s.uiFontColor : '#ffffff'}" title="${tr('set_ui_font_color')}">
           <button type="button" class="font-color-reset" id="resetUiFontColor">${tr('set_ui_font_auto')}</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <label>${tr('set_ui_nav_color')}</label>
+        <div class="font-color-bar">
+          ${['#ffffff', '#fff4e0', '#dff6ff', '#8ef6ff', '#ffb4c2', '#14171c'].map((hex) =>
+            `<button type="button" class="nav-color-swatch ${(s.uiNavColor || '').toLowerCase() === hex ? 'active' : ''}" data-nav-color="${hex}" style="background:${hex};" title="${hex}"></button>`
+          ).join('')}
+          <input type="color" id="setUiNavColor" value="${/^#[0-9a-fA-F]{6}$/.test(s.uiNavColor || '') ? s.uiNavColor : '#ffffff'}" title="${tr('set_ui_nav_color')}">
+          <button type="button" class="font-color-reset" id="resetUiNavColor">${tr('set_ui_font_auto')}</button>
         </div>
       </div>
       <div class="setting-row">
@@ -1669,6 +1871,10 @@ function renderSettings() {
       <div class="setting-row">
         <label>${tr('set_update_label', { ver })}</label>
         <button class="search-btn" id="checkAppUpdateBtn" style="padding:0 14px;">${tr('set_update_btn')}</button>
+      </div>
+      <div class="setting-row">
+        <label>${tr('set_update_auto')}</label>
+        <div class="toggle-switch ${s.autoCheckUpdates !== false ? 'active' : ''}" id="setAutoCheckUpdates" role="switch" aria-checked="${Boolean(s.autoCheckUpdates !== false)}"></div>
       </div>
     </div>
 
@@ -1866,6 +2072,41 @@ function renderSettings() {
     resetFontColorBtn.onclick = () => {
       cur.uiFontColor = '';
       syncFontSwatches('');
+      applySettings(cur);
+      debounceSave(cur);
+    };
+  }
+
+  const uiNavColorInp = $('#setUiNavColor');
+  const syncNavSwatches = (val) => {
+    const low = String(val || '').toLowerCase();
+    contentInner.querySelectorAll('.nav-color-swatch').forEach((sw) => {
+      sw.classList.toggle('active', sw.dataset.navColor.toLowerCase() === low);
+    });
+  };
+  if (uiNavColorInp) {
+    uiNavColorInp.oninput = function () {
+      cur.uiNavColor = this.value;
+      syncNavSwatches(this.value);
+      applySettings(cur);
+      debounceSave(cur);
+    };
+  }
+  contentInner.querySelectorAll('.nav-color-swatch').forEach((sw) => {
+    sw.onclick = () => {
+      const hex = sw.dataset.navColor || '';
+      cur.uiNavColor = hex;
+      if (uiNavColorInp && hex) uiNavColorInp.value = hex;
+      syncNavSwatches(hex);
+      applySettings(cur);
+      debounceSave(cur);
+    };
+  });
+  const resetNavColorBtn = $('#resetUiNavColor');
+  if (resetNavColorBtn) {
+    resetNavColorBtn.onclick = () => {
+      cur.uiNavColor = '';
+      syncNavSwatches('');
       applySettings(cur);
       debounceSave(cur);
     };
@@ -2225,8 +2466,7 @@ function renderSettings() {
       try {
         const res = await bridge.checkAppUpdate(ver);
         if (res && res.hasUpdate && res.latestVersion) {
-          showToast(tr('set_update_avail', { ver: res.latestVersion }), 'success');
-          if (res.url && bridge.openExternalUrl) await bridge.openExternalUrl(res.url);
+          showUpdateModal(res);
         } else {
           showToast(tr('set_update_latest', { ver }), 'info');
         }
@@ -2236,6 +2476,17 @@ function renderSettings() {
         checkUpdBtn.disabled = false;
         checkUpdBtn.textContent = tr('set_update_btn');
       }
+    };
+  }
+
+  const autoUpdToggle = $('#setAutoCheckUpdates');
+  if (autoUpdToggle) {
+    autoUpdToggle.onclick = function () {
+      cur.autoCheckUpdates = cur.autoCheckUpdates === false;
+      this.classList.toggle('active', cur.autoCheckUpdates);
+      this.setAttribute('aria-checked', String(cur.autoCheckUpdates));
+      applySettings(cur);
+      debounceSave(cur);
     };
   }
 
@@ -2370,8 +2621,8 @@ const keyLabelsRu = {
   'vol-down': 'Громкость ниже',
   'mute-toggle': 'Без звука (глобально)',
   'toggle-island': 'Мини-островок (глобально)',
-  'next-track': 'Следующий трек',
-  'prev-track': 'Предыдущий трек'
+  'next-track': 'Следующий трек (глобально)',
+  'prev-track': 'Предыдущий трек (глобально)'
 };
 
 const keyLabelsEn = {
@@ -2382,8 +2633,8 @@ const keyLabelsEn = {
   'vol-down': 'Volume Down',
   'mute-toggle': 'Mute (global)',
   'toggle-island': 'Dynamic Island (global)',
-  'next-track': 'Next Track',
-  'prev-track': 'Previous Track'
+  'next-track': 'Next Track (global)',
+  'prev-track': 'Previous Track (global)'
 };
 
 function renderKeybinds(s) {
@@ -2400,28 +2651,25 @@ function renderKeybinds(s) {
       this.classList.add('capturing');
       this.textContent = '...';
       const handler = (e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' || e.code === 'Escape') {
           this.textContent = merged[id];
           this.classList.remove('capturing');
           document.removeEventListener('keydown', handler, true);
           return;
         }
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+        if (isModifierKeyEvent(e)) return;
         e.preventDefault();
         e.stopPropagation();
-        const parts = [];
-        if (e.ctrlKey) parts.push('Control');
-        if (e.altKey) parts.push('Alt');
-        if (e.shiftKey) parts.push('Shift');
-        if (e.metaKey) parts.push('Super');
-        const base = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-        const key = [...parts, base].join('+');
+        const key = eventToBindKey(e);
+        if (!key) return;
         this.textContent = key;
         this.classList.remove('capturing');
         if (!s.keybinds) s.keybinds = {};
         s.keybinds[id] = key;
         keybinds[id] = key;
-        if (id === 'mute-toggle' || id === 'toggle-island') syncGlobalMute(true);
+        if (id === 'mute-toggle' || id === 'toggle-island' || id === 'next-track' || id === 'prev-track') {
+          syncGlobalMute(true);
+        }
         debounceSave(s);
         document.removeEventListener('keydown', handler, true);
       };
@@ -2429,6 +2677,96 @@ function renderKeybinds(s) {
     };
     list.appendChild(row);
   });
+}
+
+// ==================== STARTUP UPDATE MODAL ====================
+let _startupUpdateChecked = false;
+function scheduleStartupUpdateCheck() {
+  if (_startupUpdateChecked) return;
+  _startupUpdateChecked = true;
+  if (uiSettings.autoCheckUpdates === false || !bridge.checkAppUpdate) return;
+  const curVer = window.MintPyUtils?.VERSION || '6.2.0';
+  setTimeout(async () => {
+    try {
+      if (uiSettings.autoCheckUpdates === false) return;
+      const res = await bridge.checkAppUpdate(curVer);
+      if (res && res.ok && res.hasUpdate && res.latestVersion) {
+        showUpdateModal(res);
+      }
+    } catch (_) {}
+  }, 2500);
+}
+
+function showUpdateModal(info) {
+  if (!info || document.querySelector('.update-modal-overlay')) return;
+  const curVer = String(info.currentVersion || window.MintPyUtils?.VERSION || '6.2.0').replace(/^v/i, '');
+  const newVer = String(info.latestVersion || '').replace(/^v/i, '');
+  const releaseUrl = info.url || info.htmlUrl || 'https://github.com/dasert45t15/MintPy/releases/latest';
+  const rawNotes = String(info.notes || '').trim();
+  const shortNotes = rawNotes.length > 900 ? rawNotes.slice(0, 900) + '...' : rawNotes;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'update-modal-overlay';
+  overlay.innerHTML = `
+    <div class="update-modal" role="dialog" aria-modal="true">
+      <div class="update-modal-glow" aria-hidden="true"></div>
+      <div class="update-modal-head">
+        <img class="update-modal-logo" src="../assets/mintpy-logo.png" alt="MintPy">
+        <div class="update-modal-titles">
+          <span class="update-modal-badge">${escHtml(tr('upd_modal_badge'))}</span>
+          <h3>${escHtml(tr('upd_modal_title'))}</h3>
+        </div>
+      </div>
+      <div class="update-modal-ver">
+        <span>v${escHtml(curVer)}</span>
+        <span aria-hidden="true">→</span>
+        <span class="ver-new">v${escHtml(newVer)}</span>
+      </div>
+      <p class="update-modal-sub">${escHtml(tr('upd_modal_sub'))}</p>
+      ${shortNotes ? `<div class="update-modal-notes">${escHtml(shortNotes)}</div>` : ''}
+      <div class="update-modal-actions">
+        <button type="button" class="update-modal-btn-primary" id="updModalDownloadBtn">${escHtml(tr('upd_modal_download'))}</button>
+        <div class="update-modal-secondary-row">
+          <button type="button" class="update-modal-btn-secondary" id="updModalLaterBtn">${escHtml(tr('upd_modal_later'))}</button>
+          <button type="button" class="update-modal-btn-ghost" id="updModalNeverBtn">${escHtml(tr('upd_modal_never'))}</button>
+        </div>
+      </div>
+    </div>`;
+
+  document.body.appendChild(overlay);
+  const closeModal = () => closeModalSmooth(overlay);
+  overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
+
+  const dlBtn = overlay.querySelector('#updModalDownloadBtn');
+  if (dlBtn) {
+    dlBtn.onclick = async () => {
+      try {
+        if (bridge.openExternalUrl) await bridge.openExternalUrl(releaseUrl);
+        else window.open(releaseUrl, '_blank', 'noopener');
+      } catch (_) {}
+      closeModal();
+    };
+  }
+
+  const laterBtn = overlay.querySelector('#updModalLaterBtn');
+  if (laterBtn) {
+    laterBtn.onclick = () => closeModal();
+  }
+
+  const neverBtn = overlay.querySelector('#updModalNeverBtn');
+  if (neverBtn) {
+    neverBtn.onclick = async () => {
+      uiSettings.autoCheckUpdates = false;
+      const tgl = $('#setAutoCheckUpdates');
+      if (tgl) {
+        tgl.classList.remove('active');
+        tgl.setAttribute('aria-checked', 'false');
+      }
+      try { await bridge.saveSettings?.(uiSettings); } catch (_) {}
+      showToast(tr('upd_modal_muted_toast'), 'info');
+      closeModal();
+    };
+  }
 }
 
 // ==================== ACCURATE MUSIC WAVE RECOMMENDATIONS ====================

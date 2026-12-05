@@ -178,12 +178,42 @@ inline bool parse_hotkey_accelerator(const std::string& acc, UINT& modifiers, UI
       if (low.rfind("key", 0) == 0 && low.size() == 4) low = low.substr(3);
       if (low.size() == 1 && ((low[0] >= 'a' && low[0] <= 'z') || (low[0] >= '0' && low[0] <= '9'))) {
         vk = static_cast<UINT>(std::toupper(static_cast<unsigned char>(low[0])));
+      } else if (low.size() >= 2 && low[0] == 'f' && std::isdigit(static_cast<unsigned char>(low[1]))) {
+        try {
+          int fn = std::stoi(low.substr(1));
+          if (fn >= 1 && fn <= 24) vk = static_cast<UINT>(VK_F1 + (fn - 1));
+        } catch (...) {}
+      } else if (low.rfind("numpad", 0) == 0 && low.size() == 7 && std::isdigit(static_cast<unsigned char>(low[6]))) {
+        vk = static_cast<UINT>(VK_NUMPAD0 + (low[6] - '0'));
       } else if (low == "space") vk = VK_SPACE;
       else if (low == "arrowup" || low == "up") vk = VK_UP;
       else if (low == "arrowdown" || low == "down") vk = VK_DOWN;
       else if (low == "arrowleft" || low == "left") vk = VK_LEFT;
       else if (low == "arrowright" || low == "right") vk = VK_RIGHT;
-      else if (low == "m") vk = 'M';
+      else if (low == "medianexttrack" || low == "mediatracknext") vk = VK_MEDIA_NEXT_TRACK;
+      else if (low == "mediaprevtrack" || low == "mediatrackprevious") vk = VK_MEDIA_PREV_TRACK;
+      else if (low == "mediaplaypause") vk = VK_MEDIA_PLAY_PAUSE;
+      else if (low == "mediastop") vk = VK_MEDIA_STOP;
+      else if (low == "pageup") vk = VK_PRIOR;
+      else if (low == "pagedown") vk = VK_NEXT;
+      else if (low == "home") vk = VK_HOME;
+      else if (low == "end") vk = VK_END;
+      else if (low == "insert") vk = VK_INSERT;
+      else if (low == "delete") vk = VK_DELETE;
+      else if (low == "tab") vk = VK_TAB;
+      else if (low == "enter" || low == "return") vk = VK_RETURN;
+      else if (low == "backspace") vk = VK_BACK;
+      else if (low == "[") vk = VK_OEM_4;
+      else if (low == "]") vk = VK_OEM_6;
+      else if (low == "-") vk = VK_OEM_MINUS;
+      else if (low == "=") vk = VK_OEM_PLUS;
+      else if (low == ",") vk = VK_OEM_COMMA;
+      else if (low == ".") vk = VK_OEM_PERIOD;
+      else if (low == "/") vk = VK_OEM_2;
+      else if (low == ";") vk = VK_OEM_1;
+      else if (low == "'") vk = VK_OEM_7;
+      else if (low == "\\") vk = VK_OEM_5;
+      else if (low == "`") vk = VK_OEM_3;
     }
   }
   return vk != 0;

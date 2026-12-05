@@ -1771,13 +1771,25 @@ nlohmann::json HttpClient::check_github_release(const std::string& current_versi
     auto lv = parse_ver(clean_latest);
     auto cv = parse_ver(clean_curr);
     bool has_update = !clean_latest.empty() && (lv > cv);
+    std::string html_url = j.value("html_url", "https://github.com/dasert45t15/MintPy/releases/latest");
+    std::string name = j.value("name", "");
+    std::string notes = j.value("body", "");
+    if (notes.size() > 1600) {
+      size_t cut = 1600;
+      while (cut > 0 && (static_cast<unsigned char>(notes[cut]) & 0xC0) == 0x80) --cut;
+      notes.resize(cut);
+      notes += "...";
+    }
 
     return {
         {"ok", true},
         {"currentVersion", clean_curr},
         {"latestVersion", clean_latest},
         {"hasUpdate", has_update},
-        {"htmlUrl", j.value("html_url", "https://github.com/dasert45t15/MintPy/releases/latest")}
+        {"url", html_url},
+        {"htmlUrl", html_url},
+        {"name", name},
+        {"notes", notes}
     };
   } catch (...) {
     return {{"ok", false}, {"error", "Invalid release metadata"}};
