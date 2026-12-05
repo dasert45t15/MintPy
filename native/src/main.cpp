@@ -317,6 +317,24 @@ nlohmann::json list_audio_cache_info() {
   return {{"ids", ids}, {"count", ids.size()}, {"totalBytes", total_bytes}};
 }
 
+bool download_and_activate_ytdlp(std::filesystem::path& out_dest) {
+  if (!g_app || g_app->shutting_down.load()) return false;
+  out_dest = g_app->user_data_dir / L"bin" / L"yt-dlp.exe";
+  std::error_code ec;
+  std::filesystem::create_directories(out_dest.parent_path(), ec);
+  bool ok = mintpy::HttpClient::download_file(
+      "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", out_dest, 120000);
+  if (ok && g_app && !g_app->shutting_down.load()) {
+    std::wstring wdest = out_dest.wstring();
+    run_on_ui([wdest]() {
+      if (g_app) g_app->ytdlp_path = wdest;
+    });
+    if (g_app->proxy) g_app->proxy->set_ytdlp_path(wdest);
+    return true;
+  }
+  return false;
+}
+
 void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, std::vector<std::filesystem::path> extra_files = {}) {
   auto reply_ok = [&](const nlohmann::json& res) {
     if (id > 0) post_json_to_js({{"id", id}, {"ok", true}, {"result", res}});
@@ -354,12 +372,8 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
     if (op == "yt-dlp-status") { reply_ok({{"installed", !g_app->ytdlp_path.empty()}}); return; }
     if (op == "update-ytdlp") {
       spawn_worker([id]() {
-        std::filesystem::path dest = g_app->user_data_dir / L"bin" / L"yt-dlp.exe";
-        bool ok = mintpy::HttpClient::download_file(
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", dest, 120000);
-        if (ok && g_app && !g_app->shutting_down.load()) {
-          g_app->ytdlp_path = dest.wstring();
-          if (g_app->proxy) g_app->proxy->set_ytdlp_path(dest.wstring());
+        std::filesystem::path dest;
+        if (download_and_activate_ytdlp(dest)) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}, {"path", mintpy::wide_to_utf8(dest.wstring())}}}});
         } else {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Download failed"}}}});
@@ -1254,6 +1268,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
   state.proxy = std::make_unique<mintpy::AudioProxy>(state.allowed_local_files, state.allowed_mutex, state.ytdlp_path, state.cache_dir);
   state.proxy->start();
+
+  // Auto-heal: if yt-dlp.exe was removed or missing, fetch it asynchronously without blocking UI
+  if (state.ytdlp_path.empty()) {
+    spawn_worker([]() {
+      std::filesystem::path dest;
+      download_and_activate_ytdlp(dest);
+    });
+  }
 
   state.lan_sync = std::make_unique<mintpy::LanSyncServer>(
       [&state]() { return state.store->dump_all(); },

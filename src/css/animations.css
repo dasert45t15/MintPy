@@ -463,7 +463,7 @@
 
 /* Smooth Track Row & Sidebar Nav Micro-Motion */
 .track-row:hover {
-  transform: translateX(4px);
+  box-shadow: inset 2px 0 0 var(--red-soft);
 }
 
 .nav-btn {

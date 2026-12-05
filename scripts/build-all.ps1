@@ -14,7 +14,7 @@ try {
   powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1
   if ($LASTEXITCODE -ne 0) { throw "Native C++ build failed" }
 
-  Write-Host "=== [4/5] Building Windows NSIS Installer & Portable archive ==="
+  Write-Host "=== [4/5] Building Windows Native Setup & Portable archive ==="
   powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
   if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
 

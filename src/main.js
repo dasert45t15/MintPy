@@ -1,5 +1,5 @@
 // ============================================================================
-// MintPy Desktop Player Controller — v6.2.1
+// MintPy Desktop Player Controller — v6.2.2
 // ============================================================================
 const deckA = new Audio(), deckB = new Audio();
 let audio = deckA, spareAudio = deckB;
@@ -24,6 +24,7 @@ const playBtn = $('#playBtn'), seekFill = $('#seekFill'), seekBar = $('#seekBar'
 const curTime = $('#curTime'), totTime = $('#totTime');
 const volFill = $('#volFill'), volBar = $('#volBar');
 const shuffleBtn = $('#shuffleBtn'), repeatBtn = $('#repeatBtn');
+const npFavBtn = $('#npFavBtn'), npPlaylistBtn = $('#npPlaylistBtn');
 
 const previewSettings = {
   language: 'ru',
@@ -100,6 +101,7 @@ async function refreshCacheInfo() {
 function refreshFavIds() {
   return bridge.getFavorites().then((list) => {
     favIdsSet = new Set((Array.isArray(list) ? list : []).map((t) => t && t.id).filter(Boolean));
+    syncPlayerBarTrackActions();
     syncMiniPlayer();
   }).catch(() => {});
 }
@@ -1110,9 +1112,26 @@ function syncRepeatBtnUI() {
   repeatBtn.classList.toggle('active', repeatMode !== 'off');
   repeatBtn.classList.toggle('repeat-all', repeatMode === 'all');
   repeatBtn.classList.toggle('repeat-one', repeatMode === 'one');
+  repeatBtn.innerHTML = icon(repeatMode === 'one' ? 'repeat-one' : 'repeat');
   repeatBtn.title = tr('repeat_' + repeatMode);
   if (audio) audio.loop = false;
   if (spareAudio) spareAudio.loop = false;
+}
+
+function syncPlayerBarTrackActions() {
+  const hasTrack = Boolean(currentTrack && currentTrack.id);
+  const isFaved = hasTrack && favIdsSet.has(currentTrack.id);
+  if (npFavBtn) {
+    npFavBtn.disabled = !hasTrack;
+    npFavBtn.classList.toggle('active', isFaved);
+    npFavBtn.classList.toggle('faved', isFaved);
+    npFavBtn.innerHTML = icon(isFaved ? 'heart' : 'heart-o');
+    npFavBtn.title = tr('act_fav');
+  }
+  if (npPlaylistBtn) {
+    npPlaylistBtn.disabled = !hasTrack;
+    npPlaylistBtn.title = tr('act_add_pl');
+  }
 }
 
 function toggleRepeat() {
@@ -1150,6 +1169,9 @@ function bindUI() {
   shuffleBtn.onclick = toggleShuffle;
   repeatBtn.onclick = toggleRepeat;
   syncRepeatBtnUI();
+  if (npFavBtn) npFavBtn.onclick = toggleCurrentFavorite;
+  if (npPlaylistBtn) npPlaylistBtn.onclick = () => { if (currentTrack) showPlaylistPicker(currentTrack); };
+  syncPlayerBarTrackActions();
   seekBar.onmousedown = (e) => { if (audio.duration && isFinite(audio.duration)) { seekDragging = true; seek(e); } };
   seekBar.addEventListener('touchstart', (e) => { if (audio.duration && isFinite(audio.duration)) { seekDragging = true; seek(e); } }, { passive: true });
   volBar.onmousedown = (e) => { volDragging = true; setVol(e); };
@@ -1389,6 +1411,7 @@ function applySettings(s) {
     renderQueue();
     updateUI();
     syncRepeatBtnUI();
+    syncPlayerBarTrackActions();
   }
 }
 
@@ -1588,7 +1611,7 @@ function renderSettings() {
   const themeThumbUrl = `../assets/themes/${curStyle}-${effTheme}-bg.jpg`;
   const eqBandsMeta = window.MintPyEQ ? window.MintPyEQ.BANDS : [];
   const eqPresets = window.MintPyEQ ? window.MintPyEQ.PRESETS : {};
-  const ver = window.MintPyUtils?.VERSION || '6.2.1';
+  const ver = window.MintPyUtils?.VERSION || '6.2.2';
   const savedWps = Array.isArray(s.savedWallpapers) ? s.savedWallpapers : [];
 
   contentInner.innerHTML = `
@@ -2685,7 +2708,7 @@ function scheduleStartupUpdateCheck() {
   if (_startupUpdateChecked) return;
   _startupUpdateChecked = true;
   if (uiSettings.autoCheckUpdates === false || !bridge.checkAppUpdate) return;
-  const curVer = window.MintPyUtils?.VERSION || '6.2.1';
+  const curVer = window.MintPyUtils?.VERSION || '6.2.2';
   setTimeout(async () => {
     try {
       if (uiSettings.autoCheckUpdates === false) return;
@@ -2699,7 +2722,7 @@ function scheduleStartupUpdateCheck() {
 
 function showUpdateModal(info) {
   if (!info || document.querySelector('.update-modal-overlay')) return;
-  const curVer = String(info.currentVersion || window.MintPyUtils?.VERSION || '6.2.1').replace(/^v/i, '');
+  const curVer = String(info.currentVersion || window.MintPyUtils?.VERSION || '6.2.2').replace(/^v/i, '');
   const newVer = String(info.latestVersion || '').replace(/^v/i, '');
   const releaseUrl = info.url || info.htmlUrl || 'https://github.com/dasert45t15/MintPy/releases/latest';
   const rawNotes = String(info.notes || '').trim();
@@ -3689,6 +3712,8 @@ function renderTrackList(container, tracks, source) {
           }, 180);
         }
       }
+      syncPlayerBarTrackActions();
+      syncMiniPlayer();
       return;
     }
 
@@ -3851,6 +3876,7 @@ function updateUI() {
     renderQueue();
     syncHomePlayer();
     syncActiveTrackRows();
+    syncPlayerBarTrackActions();
     syncDesktopMediaSession(true);
     syncMiniPlayer();
     updateDiscordPresence();
@@ -3881,6 +3907,7 @@ function updateUI() {
   renderQueue();
   syncHomePlayer();
   syncActiveTrackRows();
+  syncPlayerBarTrackActions();
   syncDesktopMediaSession(trackChanged);
   window.mintpyLyrics?.onTrackChange(currentTrack);
   syncMiniPlayer();
@@ -3997,15 +4024,20 @@ function fmt(s) {
 async function toggleCurrentFavorite() {
   if (!currentTrack || !currentTrack.id) return;
   window._smartRecommendations = null;
-  if (favIdsSet.has(currentTrack.id)) {
+  const wasFaved = favIdsSet.has(currentTrack.id);
+  if (wasFaved) {
     await bridge.removeFavorite(currentTrack.id);
     favIdsSet.delete(currentTrack.id);
   } else {
     await bridge.addFavorite(currentTrack);
     favIdsSet.add(currentTrack.id);
+    if (npFavBtn) triggerAnim(npFavBtn, 'fav-pop', 400);
   }
+  syncPlayerBarTrackActions();
   syncMiniPlayer();
   syncActiveTrackRows();
+  updateFavBtns(contentInner);
+  if (currentView === 'favorites') renderFavorites();
 }
 
 function syncMiniPlayer() {
