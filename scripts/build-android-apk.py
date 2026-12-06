@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from PIL import Image
 
@@ -19,34 +20,78 @@ def compute_version_code(version_str: str) -> int:
     return parts[0] * 10000 + parts[1] * 100 + parts[2]
 
 
+def pick_newest_subdir(parent_dir: str, preferred_prefixes=("34.", "35.", "33.")) -> str:
+    if not os.path.isdir(parent_dir):
+        return ""
+    candidates = [d for d in sorted(os.listdir(parent_dir), reverse=True) if os.path.isdir(os.path.join(parent_dir, d))]
+    for pref in preferred_prefixes:
+        for d in candidates:
+            if d.startswith(pref):
+                return os.path.join(parent_dir, d)
+    return os.path.join(parent_dir, candidates[0]) if candidates else ""
+
+
 def main():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(base_dir, "package.json"), "r", encoding="utf-8") as pf:
         pkg = json.load(pf)
 
-    version_name = str(pkg.get("version", "6.2.0")).strip()
+    version_name = str(pkg.get("version", "6.2.3")).strip()
     version_code = str(compute_version_code(version_name))
 
     android_src_root = os.path.join(base_dir, "android")
     tools_dir = os.path.join(base_dir, "tools")
-    jdk_home = os.path.join(tools_dir, "jdk-17.0.20.1+1")
-    jdk_bin = os.path.join(jdk_home, "bin")
-    sdk_dir = os.path.join(tools_dir, "android-sdk")
-    build_tools = os.path.join(sdk_dir, "build-tools", "34.0.0")
-    android_jar = os.path.join(sdk_dir, "platforms", "android-34", "android.jar")
-    keystore = os.path.join(tools_dir, "mintpy-debug.keystore")
 
-    aapt2 = os.path.join(build_tools, "aapt2.exe")
-    d8_bat = os.path.join(build_tools, "d8.bat")
-    zipalign = os.path.join(build_tools, "zipalign.exe")
-    apksigner_bat = os.path.join(build_tools, "apksigner.bat")
-    javac = os.path.join(jdk_bin, "javac.exe")
-    jar_exe = os.path.join(jdk_bin, "jar.exe")
+    local_jdk = os.path.join(tools_dir, "jdk-17.0.20.1+1")
+    jdk_home = local_jdk if os.path.isdir(local_jdk) else (os.environ.get("JAVA_HOME") or "")
+    if not jdk_home or not os.path.isdir(jdk_home):
+        raise RuntimeError("JDK not found (neither tools/jdk-17* nor JAVA_HOME)")
+    jdk_bin = os.path.join(jdk_home, "bin")
+
+    local_sdk = os.path.join(tools_dir, "android-sdk")
+    sdk_dir = local_sdk if os.path.isdir(local_sdk) else (os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME") or "")
+    if not sdk_dir or not os.path.isdir(sdk_dir):
+        raise RuntimeError("Android SDK not found (neither tools/android-sdk nor ANDROID_SDK_ROOT)")
+
+    pref_bt = os.path.join(sdk_dir, "build-tools", "34.0.0")
+    build_tools = pref_bt if os.path.isdir(pref_bt) else pick_newest_subdir(os.path.join(sdk_dir, "build-tools"))
+    if not build_tools:
+        raise RuntimeError(f"No Android build-tools found under {sdk_dir}")
+
+    pref_jar = os.path.join(sdk_dir, "platforms", "android-34", "android.jar")
+    if os.path.isfile(pref_jar):
+        android_jar = pref_jar
+    else:
+        plat_dir = pick_newest_subdir(os.path.join(sdk_dir, "platforms"), ("android-34", "android-35", "android-33"))
+        android_jar = os.path.join(plat_dir, "android.jar") if plat_dir else ""
+    if not android_jar or not os.path.isfile(android_jar):
+        raise RuntimeError(f"android.jar not found under {sdk_dir}/platforms")
+
+    is_win = (sys.platform == "win32")
+    aapt2 = os.path.join(build_tools, "aapt2.exe" if is_win else "aapt2")
+    d8_bin = os.path.join(build_tools, "d8.bat" if is_win else "d8")
+    zipalign = os.path.join(build_tools, "zipalign.exe" if is_win else "zipalign")
+    apksigner_bin = os.path.join(build_tools, "apksigner.bat" if is_win else "apksigner")
+    javac = os.path.join(jdk_bin, "javac.exe" if is_win else "javac")
+    jar_exe = os.path.join(jdk_bin, "jar.exe" if is_win else "jar")
+    keytool = os.path.join(jdk_bin, "keytool.exe" if is_win else "keytool")
 
     build_dir = os.path.join(base_dir, "build_android")
     if os.path.exists(build_dir):
         shutil.rmtree(build_dir)
     os.makedirs(build_dir, exist_ok=True)
+
+    keystore = os.path.join(tools_dir, "mintpy-debug.keystore")
+    if not os.path.isfile(keystore):
+        keystore = os.path.join(build_dir, "ci-debug.keystore")
+        subprocess.check_call([
+            keytool, "-genkeypair", "-v",
+            "-keystore", keystore,
+            "-alias", "androiddebugkey",
+            "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+            "-storepass", "android", "-keypass", "android",
+            "-dname", "CN=Android Debug,O=Android,C=US"
+        ])
 
     # 1. Copy XML resources & generate mipmap launcher icons
     res_dir = os.path.join(build_dir, "res")
@@ -139,7 +184,8 @@ def main():
         for f in sorted(files):
             if f.endswith(".class"):
                 class_files.append(os.path.join(root_w, f))
-    subprocess.check_call(["cmd.exe", "/c", d8_bat, "--lib", android_jar, "--output", bin_dir] + class_files, env=env)
+    d8_cmd = (["cmd.exe", "/c", d8_bin] if is_win else [d8_bin]) + ["--lib", android_jar, "--output", bin_dir] + class_files
+    subprocess.check_call(d8_cmd, env=env)
 
     print("[5/6] Packaging classes.dex and web assets (storing media uncompressed for AssetManager.openFd)...")
     subprocess.check_call([jar_exe, "-uf", unaligned_apk, "-C", bin_dir, "classes.dex"], env=env)
@@ -161,8 +207,9 @@ def main():
         os.remove(aligned_apk)
 
     subprocess.check_call([zipalign, "-v", "-p", "4", unaligned_apk, aligned_apk], env=env)
-    subprocess.check_call([
-        "cmd.exe", "/c", apksigner_bat, "sign",
+    apksigner_prefix = ["cmd.exe", "/c", apksigner_bin] if is_win else [apksigner_bin]
+    subprocess.check_call(apksigner_prefix + [
+        "sign",
         "--ks", keystore,
         "--ks-pass", "pass:android",
         "--key-pass", "pass:android",
@@ -172,7 +219,7 @@ def main():
         "--v4-signing-enabled", "false",
         aligned_apk
     ], env=env)
-    subprocess.check_call(["cmd.exe", "/c", apksigner_bat, "verify", "--verbose", aligned_apk], env=env)
+    subprocess.check_call(apksigner_prefix + ["verify", "--verbose", aligned_apk], env=env)
 
     target_apk_lower = os.path.basename(aligned_apk).lower()
     for name in os.listdir(releases_dir):

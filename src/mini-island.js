@@ -168,6 +168,7 @@
     const volFill = el('miniVolFill');
     const volVal = el('miniVolVal');
     const muteBtn = el('miniBtnMute');
+    const peekBar = el('islandPeekBar');
 
     const track = state.track || null;
     const art = state.artwork || DEFAULT_ART;
@@ -230,6 +231,7 @@
 
     const vol = Math.max(0, Math.min(100, Math.round(Number(state.volPercent) || 0)));
     const muted = Boolean(state.isMuted);
+    if (peekBar) peekBar.classList.toggle('is-muted', muted);
     if (volFill) volFill.style.width = `${muted ? 0 : vol}%`;
     if (volVal) volVal.textContent = muted ? '0%' : `${vol}%`;
     if (muteBtn) {

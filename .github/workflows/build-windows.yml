@@ -46,15 +46,27 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
-      - name: Upload Native Windows Artifacts
+      - name: Set up Python & Pillow for Android APK
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Signed Android APK
+        shell: pwsh
+        run: |
+          pip install --quiet pillow
+          python scripts/build-android-apk.py
+
+      - name: Upload Windows & Android Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MintPy-Native-Windows-x64
+          name: MintPy-Release-Bundles
           path: |
             releases/MintPy-Native.exe
             releases/MintPy-Setup.exe
             releases/MintPy-Portable-*.zip
             releases/WebView2Loader.dll
+            releases/MintPy-*.apk
           if-no-files-found: error
 
       - name: Publish GitHub Release on Tag
@@ -67,3 +79,4 @@ jobs:
             releases/MintPy-Portable-*.zip
             releases/MintPy-Native.exe
             releases/WebView2Loader.dll
+            releases/MintPy-*.apk

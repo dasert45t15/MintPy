@@ -13,15 +13,6 @@
     aurora: { accent: '#a855f7', glow: 'rgba(168, 85, 247, 0.25)', icon: '✨', label: 'Aurora (Северное сияние)' }
   };
 
-  const ZEN_PRESET_ACCENTS = {
-    'blue-purple': { accent: '#a5202d', secondary: '#486b45', label: 'Crimson Hanko' },
-    'green-teal': { accent: '#3b6a48', secondary: '#7a5c3a', label: 'Matcha' },
-    'orange-red': { accent: '#b84a27', secondary: '#4d6b53', label: 'Autumn Maple' },
-    'pink-rose': { accent: '#b24b63', secondary: '#556b4d', label: 'Sakura' },
-    'cyan-lime': { accent: '#2d5d73', secondary: '#5e7045', label: 'Indigo Mist' },
-    'white-cold': { accent: '#4f5663', secondary: '#6b6258', label: 'Sumi Ink' }
-  };
-
   const STYLE_PHRASES = {
     zen: {
       brand: '音の間', title: '静かな音', volume: '音量', queue: '次',
@@ -81,7 +72,6 @@
 
   window.MintPyThemes = {
     STYLE_ACCENTS,
-    ZEN_PRESET_ACCENTS,
     STYLE_PHRASES
   };
 })();

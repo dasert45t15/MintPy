@@ -236,10 +236,10 @@
 }
 
 /* ================================================== */
-/* AMBIENT & SLEEP TIMER POPUPS                       */
+/* SLEEP TIMER POPUP                                  */
 /* ================================================== */
 
-.ambient-modal, .sleep-menu {
+.sleep-menu {
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -252,13 +252,13 @@
   transition: opacity 0.25s ease, visibility 0.25s ease;
 }
 
-.ambient-modal.hidden, .sleep-menu.hidden {
+.sleep-menu.hidden {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
 }
 
-.ambient-popup, .sleep-popup {
+.sleep-popup {
   width: 320px;
   background: var(--group-bg);
   border: 1px solid var(--line);
@@ -270,13 +270,13 @@
   gap: 12px;
 }
 
-.ambient-header, .sleep-header {
+.sleep-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.ambient-title, .sleep-title {
+.sleep-title {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -284,7 +284,7 @@
   font-weight: 700;
 }
 
-.ambient-close-btn, .sleep-close-btn {
+.sleep-close-btn {
   border: none;
   background: transparent;
   color: var(--muted);
@@ -293,47 +293,8 @@
   padding: 0 4px;
 }
 
-.ambient-close-btn:hover, .sleep-close-btn:hover {
+.sleep-close-btn:hover {
   color: var(--red);
-}
-
-.ambient-sub {
-  font-size: 11px;
-  margin: 0;
-  line-height: 1.4;
-}
-
-.ambient-layers {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 6px 0;
-}
-
-.ambient-row {
-  display: grid;
-  grid-template-columns: 24px 90px 1fr 36px;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.ambient-slider {
-  width: 100%;
-}
-
-.ambient-val {
-  text-align: right;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.ambient-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
 }
 
 .sleep-options {

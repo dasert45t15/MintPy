@@ -965,3 +965,30 @@ body.mini-mode.custom-video-bg .island-brand-name,
 body.mini-mode.custom-video-bg .island-peek-title {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
 }
+
+body.mini-mode .mp-toast {
+  display: none;
+}
+
+.island-peek-muted-ico {
+  display: none;
+  width: 16px;
+  height: 16px;
+  color: var(--mp-accent, #fb7185);
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.island-peek-muted-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
+.island-peek-bar.is-muted .island-eq {
+  display: none;
+}
+
+.island-peek-bar.is-muted .island-peek-muted-ico {
+  display: inline-flex;
+}

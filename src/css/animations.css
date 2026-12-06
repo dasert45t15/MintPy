@@ -262,9 +262,8 @@
   transform: translateX(3px);
 }
 
-/* Lyrics, Ambient, Sleep Popups internal scale transitions */
+/* Lyrics & Sleep Popups internal scale transitions */
 .lyrics-card,
-.ambient-popup,
 .sleep-popup {
   transition: transform 0.3s var(--ease-spring), opacity 0.24s ease;
   transform: translateY(0) scale(1);
@@ -272,7 +271,6 @@
 }
 
 .lyrics-overlay.hidden .lyrics-card,
-.ambient-modal.hidden .ambient-popup,
 .sleep-menu.hidden .sleep-popup {
   transform: translateY(18px) scale(0.95);
   opacity: 0;

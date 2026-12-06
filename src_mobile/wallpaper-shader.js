@@ -54,6 +54,11 @@
   let videoPlaying = false;
   let videoReqToken = 0;
   let dynBgActive = false;
+  let backdropCanvas = null;
+  let backdropTimer = null;
+  let mediaFitMode = 'smart';
+  let mediaPosX = 50;
+  let lastMediaAspect = { width: 0, height: 0, isLandscape: false, kind: 'video', isCustom: false };
 
   function ensureVideoStage() {
     if (videoStage) return videoStage;
@@ -64,6 +69,11 @@
       videoStage.setAttribute('aria-hidden', 'true');
       canvas.insertAdjacentElement('afterend', videoStage);
     }
+    backdropCanvas = document.createElement('canvas');
+    backdropCanvas.className = 'bg-video-backdrop';
+    backdropCanvas.width = 96;
+    backdropCanvas.height = 96;
+    videoStage.appendChild(backdropCanvas);
     videoDecks = [0, 1].map(() => {
       const v = document.createElement('video');
       v.className = 'bg-video-deck';
@@ -87,9 +97,63 @@
     return videoStage;
   }
 
+  function stopBackdropLoop() {
+    if (backdropTimer) {
+      clearInterval(backdropTimer);
+      backdropTimer = null;
+    }
+  }
+
+  function paintBackdropFrom(srcEl, sw, sh) {
+    if (!backdropCanvas || !srcEl || !sw || !sh) return;
+    try {
+      const ctx2 = backdropCanvas.getContext('2d');
+      if (!ctx2) return;
+      ctx2.drawImage(srcEl, 0, 0, backdropCanvas.width, backdropCanvas.height);
+    } catch (_) {}
+  }
+
+  function applyMediaPresentation(targetEl, sw, sh, isCustom) {
+    if (!targetEl || !videoStage) return;
+    const isLandscape = Boolean(sw > 0 && sh > 0 && (sw / sh) > 1.08);
+    lastMediaAspect = { width: sw || 0, height: sh || 0, isLandscape, kind: customMediaKind, isCustom: Boolean(isCustom) };
+
+    const useContain = Boolean(isCustom) && (
+      mediaFitMode === 'contain' || (mediaFitMode === 'smart' && isLandscape)
+    );
+
+    targetEl.classList.toggle('fit-contain', useContain);
+    targetEl.classList.toggle('fit-cover', !useContain);
+    targetEl.style.objectPosition = useContain ? '50% 50%' : `${Math.max(0, Math.min(100, mediaPosX))}% 50%`;
+    videoStage.classList.toggle('contain-backdrop', useContain);
+
+    stopBackdropLoop();
+    if (useContain) {
+      paintBackdropFrom(targetEl, sw, sh);
+      if (targetEl.tagName === 'VIDEO') {
+        backdropTimer = setInterval(() => {
+          if (document.hidden || dynBgActive || !videoPlaying) return;
+          paintBackdropFrom(targetEl, sw, sh);
+        }, 450);
+      }
+    }
+  }
+
+  function refreshActivePresentation() {
+    if (!videoStage || !videoPlaying) return;
+    if (imageDeck && imageDeck.classList.contains('visible')) {
+      applyMediaPresentation(imageDeck, imageDeck.naturalWidth, imageDeck.naturalHeight, Boolean(customMediaUrl));
+      return;
+    }
+    const deck = videoDecks[activeDeckIdx];
+    if (deck && deck.classList.contains('visible')) {
+      applyMediaPresentation(deck, deck.videoWidth, deck.videoHeight, Boolean(customMediaUrl));
+    }
+  }
+
   function teardownDeck(deck) {
     if (!deck) return;
-    deck.classList.remove('visible');
+    deck.classList.remove('visible', 'fit-contain', 'fit-cover');
     try {
       deck.pause();
       deck.removeAttribute('src');
@@ -101,9 +165,10 @@
     videoReqToken++;
     activeVideoSrc = '';
     videoPlaying = false;
-    if (videoStage) videoStage.classList.remove('active');
+    stopBackdropLoop();
+    if (videoStage) videoStage.classList.remove('active', 'contain-backdrop');
     if (imageDeck) {
-      imageDeck.classList.remove('visible');
+      imageDeck.classList.remove('visible', 'fit-contain', 'fit-cover');
       imageDeck.removeAttribute('src');
     }
     if (document.body) document.body.classList.remove('video-wallpaper-active');
@@ -162,6 +227,7 @@
       videoPlaying = true;
       videoStage.classList.add('active');
       if (document.body) document.body.classList.add('video-wallpaper-active');
+      applyMediaPresentation(nextDeck, nextDeck.videoWidth, nextDeck.videoHeight, !isThemeAsset);
       nextDeck.classList.add('visible');
       prevDeck.classList.remove('visible');
 
@@ -207,6 +273,7 @@
     videoPlaying = true;
     imageDeck.onload = () => {
       videoStage.classList.add('active');
+      applyMediaPresentation(imageDeck, imageDeck.naturalWidth, imageDeck.naturalHeight, true);
       imageDeck.classList.add('visible');
       if (document.body) document.body.classList.add('video-wallpaper-active');
     };
@@ -314,6 +381,14 @@
       liveWallpaperEnabled = enabled !== false;
       syncDesiredVideo(currState);
       ensureShaderRunning();
+    },
+    setMediaFit(fitMode, posX = 50) {
+      mediaFitMode = (fitMode === 'cover' || fitMode === 'contain') ? fitMode : 'smart';
+      mediaPosX = Number.isFinite(Number(posX)) ? Math.max(0, Math.min(100, Number(posX))) : 50;
+      refreshActivePresentation();
+    },
+    getMediaInfo() {
+      return { ...lastMediaAspect, fitMode: mediaFitMode, posX: mediaPosX };
     },
     isVideoActive() {
       return videoPlaying && !!activeVideoSrc;

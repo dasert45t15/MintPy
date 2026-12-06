@@ -38,7 +38,6 @@
     <symbol id="ico-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="ico-maximize" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></symbol>
     <symbol id="ico-lyrics" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></symbol>
-    <symbol id="ico-ambient" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 21 2c-1 5-2 6.5-3.1 12.2A7 7 0 0 1 11 20Z"/><path d="m2 22 10-10"/></symbol>
     <symbol id="ico-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
     <symbol id="ico-playlist-add" viewBox="0 0 24 24"><path d="M3 6h12M3 12h12M3 18h8M19 14v8M15 18h8"/></symbol>
   </svg>
@@ -106,7 +105,6 @@
         <div class="np-volume">
           <div class="bar-tools">
             <button class="icon-btn" id="lyricsBtn" title="Lyrics / Текст песни (Караоке)"><svg class="ico"><use href="#ico-lyrics"/></svg></button>
-            <button class="icon-btn" id="ambientBtn" title="Atmosphere / Звуки природы"><svg class="ico"><use href="#ico-ambient"/></svg></button>
             <button class="icon-btn" id="sleepTimerBtn" title="Sleep Timer / Таймер сна"><svg class="ico"><use href="#ico-moon"/></svg><span id="sleepTimerBadge" class="timer-badge"></span></button>
           </div>
           <svg class="ico"><use href="#ico-volume"/></svg>
@@ -155,6 +153,9 @@
           <span class="bar bar-3"></span>
           <span class="bar bar-4"></span>
         </div>
+        <span class="island-peek-muted-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        </span>
         <span class="island-peek-arrow" id="islandPeekArrow" aria-hidden="true">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
         </span>
@@ -235,7 +236,6 @@
   <script src="i18n.js"></script>
   <script src="themes-config.js"></script>
   <script src="../shared/lyrics.js"></script>
-  <script src="../shared/ambient.js"></script>
   <script src="../shared/sleep-timer.js"></script>
   <script src="wallpaper-shader.js"></script>
   <script src="sakura.js"></script>
@@ -243,5 +243,8 @@
   <script src="qr-mini.js"></script>
   <script src="mini-island.js"></script>
   <script src="main.js"></script>
+  <script src="settings-view.js"></script>
+  <script src="views.js"></script>
+  <script src="track-ui.js"></script>
 </body>
 </html>

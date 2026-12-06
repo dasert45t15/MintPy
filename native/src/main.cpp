@@ -299,6 +299,39 @@ bool write_autostart_state(bool enabled, const std::string& mode) {
   return rc == ERROR_SUCCESS;
 }
 
+void prune_audio_cache_if_needed(uint64_t max_bytes = 3ULL * 1024 * 1024 * 1024) {
+  if (!g_app || g_app->cache_dir.empty()) return;
+  struct CacheEntry {
+    std::filesystem::path path;
+    uint64_t size = 0;
+    std::filesystem::file_time_type mtime{};
+  };
+  std::vector<CacheEntry> entries;
+  uint64_t total_bytes = 0;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(g_app->cache_dir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    auto p = entry.path();
+    if (mintpy::to_lower_ascii(mintpy::wide_to_utf8(p.extension().wstring())) != ".m4a") continue;
+    uint64_t sz = entry.file_size(ec);
+    if (ec) continue;
+    auto mt = entry.last_write_time(ec);
+    total_bytes += sz;
+    entries.push_back({std::move(p), sz, mt});
+  }
+  if (total_bytes <= max_bytes || entries.empty()) return;
+  std::sort(entries.begin(), entries.end(), [](const CacheEntry& a, const CacheEntry& b) {
+    return a.mtime < b.mtime;
+  });
+  const uint64_t target_bytes = (max_bytes * 9ULL) / 10ULL;
+  for (const auto& e : entries) {
+    if (total_bytes <= target_bytes) break;
+    if (std::filesystem::remove(e.path, ec)) {
+      total_bytes = (total_bytes >= e.size) ? (total_bytes - e.size) : 0;
+    }
+  }
+}
+
 nlohmann::json list_audio_cache_info() {
   nlohmann::json ids = nlohmann::json::array();
   uint64_t total_bytes = 0;
@@ -597,6 +630,7 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
           ofs.close();
           if (streamed && write_ok && written > 4096) {
             if (MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+              prune_audio_cache_if_needed();
               post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", true}, {"id", "yt:" + raw_vid}, {"bytes", written}}}});
               return;
             }
@@ -648,6 +682,12 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
         UINT mods = 0, vk = 0;
         if (!mintpy::parse_hotkey_accelerator(acc, mods, vk)) {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Unsupported shortcut"}}}});
+          return;
+        }
+        const bool is_bare_typing_key = (mods == 0) &&
+            ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || vk == VK_SPACE);
+        if (is_bare_typing_key) {
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}, {"error", "Add Ctrl, Alt, or Shift to letter/number keys"}}}});
           return;
         }
         if (!RegisterHotKey(g_app->hwnd, hk_id, mods | MOD_NOREPEAT, vk)) {
@@ -1276,6 +1316,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
       download_and_activate_ytdlp(dest);
     });
   }
+  spawn_worker([]() {
+    prune_audio_cache_if_needed();
+  });
 
   state.lan_sync = std::make_unique<mintpy::LanSyncServer>(
       [&state]() { return state.store->dump_all(); },

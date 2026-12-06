@@ -112,15 +112,41 @@ html, body {
   opacity: 1;
 }
 
+#bg-video-stage .bg-video-backdrop {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  object-fit: cover;
+  filter: blur(28px) brightness(0.48) saturate(1.32);
+  transform: scale(1.12);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+
+#bg-video-stage.contain-backdrop .bg-video-backdrop {
+  opacity: 1;
+}
+
 #bg-video-stage .bg-video-deck {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 50%;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.48s ease;
+}
+
+#bg-video-stage .bg-video-deck.fit-contain {
+  object-fit: contain;
+}
+
+#bg-video-stage .bg-video-deck.fit-cover {
+  object-fit: cover;
 }
 
 #bg-video-stage .bg-video-deck.visible {
@@ -748,8 +774,8 @@ body.static-wallpaper-bg #sakura-canvas {
   z-index: 1;
 }
 
-/* Modals & Overlays (Ambient, Sleep, Lyrics) */
-.ambient-modal, .sleep-menu, .lyrics-overlay {
+/* Modals & Overlays (Sleep, Lyrics) */
+.sleep-menu, .lyrics-overlay {
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -761,13 +787,13 @@ body.static-wallpaper-bg #sakura-canvas {
   transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 
-.ambient-modal.hidden, .sleep-menu.hidden, .lyrics-overlay.hidden {
+.sleep-menu.hidden, .lyrics-overlay.hidden {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
 }
 
-.ambient-popup, .sleep-popup, .lyrics-popup {
+.sleep-popup, .lyrics-popup {
   width: 100%;
   max-width: 340px;
   background: var(--surface-solid);
@@ -784,20 +810,19 @@ body.static-wallpaper-bg #sakura-canvas {
   transition: transform 0.3s var(--ease-spring), opacity 0.22s ease;
 }
 
-.ambient-modal.hidden .ambient-popup,
 .sleep-menu.hidden .sleep-popup,
 .lyrics-overlay.hidden .lyrics-popup {
   transform: translateY(22px) scale(0.94);
   opacity: 0;
 }
 
-.ambient-header, .sleep-header, .lyrics-header {
+.sleep-header, .lyrics-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.ambient-title, .sleep-title, .lyrics-title {
+.sleep-title, .lyrics-title {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -807,52 +832,13 @@ body.static-wallpaper-bg #sakura-canvas {
   color: var(--accent);
 }
 
-.ambient-close-btn, .sleep-close-btn, .lyrics-close-btn {
+.sleep-close-btn, .lyrics-close-btn {
   border: none;
   background: transparent;
   color: var(--text-muted);
   font-size: 24px;
   cursor: pointer;
   padding: 0 4px;
-}
-
-.ambient-sub {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.ambient-layers {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 6px 0;
-}
-
-.ambient-row {
-  display: grid;
-  grid-template-columns: 28px 90px 1fr 38px;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.ambient-slider {
-  width: 100%;
-  accent-color: var(--accent);
-}
-
-.ambient-val {
-  text-align: right;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.ambient-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
 }
 
 .sleep-options {
@@ -1075,4 +1061,150 @@ body.static-wallpaper-bg #sakura-canvas {
   color: var(--accent);
   margin-left: 4px;
   vertical-align: middle;
+}
+
+/* ==================== MOBILE UI READABILITY, OPACITY & UPDATE MODAL ==================== */
+:root[data-ui-font] body,
+:root[data-ui-font] button,
+:root[data-ui-font] input,
+:root[data-ui-font] select {
+  font-family: var(--m-ui-font);
+}
+
+.mobile-header,
+.bottom-nav,
+.mini-player,
+.settings-group,
+.import-card {
+  opacity: var(--ui-opacity, 1);
+}
+
+.home-vinyl {
+  opacity: var(--vinyl-opacity, 1);
+}
+
+:root[data-ui-contrast="soft"] .mobile-app {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-ui-contrast="strong"] .settings-group,
+:root[data-ui-contrast="strong"] .track-row,
+:root[data-ui-contrast="strong"] .mini-player,
+:root[data-ui-contrast="strong"] .bottom-nav {
+  background: rgba(16, 18, 26, 0.82);
+  border-color: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px);
+}
+
+:root[data-theme="light"][data-ui-contrast="strong"] .settings-group,
+:root[data-theme="light"][data-ui-contrast="strong"] .track-row,
+:root[data-theme="light"][data-ui-contrast="strong"] .mini-player,
+:root[data-theme="light"][data-ui-contrast="strong"] .bottom-nav {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(30, 32, 36, 0.14);
+}
+
+:root[data-ui-nav-color="custom"] .nav-tab,
+:root[data-ui-nav-color="custom"] .nav-tab span,
+:root[data-ui-nav-color="custom"] .nav-tab .ico,
+:root[data-ui-nav-color="custom"] .header-text h1 {
+  color: var(--m-ui-nav-color);
+}
+
+:root[data-ui-nav-color="custom"] .nav-tab.active .ico {
+  color: var(--accent);
+}
+
+.m-color-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.m-color-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  padding: 0;
+}
+
+.m-color-swatch.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+.m-update-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 10, 16, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+.m-update-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 22px;
+  border-radius: 22px;
+  background: var(--surface-solid);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-update-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.m-update-head img {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.m-update-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(225, 45, 78, 0.16);
+  color: var(--accent);
+}
+
+.m-update-ver {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.m-update-notes {
+  max-height: 130px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
 }

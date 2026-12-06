@@ -14,7 +14,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
   'use strict';
 
-  const VERSION = '6.2.2';
+  const VERSION = '6.2.3';
 
   const ESC_MAP = {
     '&': '&amp;',

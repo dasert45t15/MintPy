@@ -10,7 +10,11 @@
   let currentTrack = null;
   let isPlaying = false;
   let isShuffle = false;
-  let isRepeat = false;
+  let repeatMode = 'off';
+  try {
+    const savedRep = localStorage.getItem('mintpy-mobile-repeat');
+    if (savedRep === 'off' || savedRep === 'all' || savedRep === 'one') repeatMode = savedRep;
+  } catch (_) {}
   let currentView = 'home';
   let seekDragging = false;
   let lastAnimatedTrackId = null;
@@ -50,8 +54,73 @@
     customVideoName: '',
     savedWallpapers: [],
     activeWallpaperId: '',
-    playbackSpeed: 1.0
+    playbackSpeed: 1.0,
+    uiOpacity: 1.0,
+    vinylOpacity: 1.0,
+    uiButtonHighlight: 'off',
+    uiFontFamily: 'default',
+    uiFontColor: '',
+    uiNavColor: '',
+    wallpaperFit: 'smart',
+    wallpaperPosX: 50,
+    autoCheckUpdates: true
   };
+
+  const MOBILE_UI_FONTS = {
+    default: '',
+    inter: '"Inter", sans-serif',
+    montserrat: '"Montserrat", sans-serif',
+    rubik: '"Rubik", sans-serif',
+    mono: '"JetBrains Mono", monospace',
+    serif: '"Playfair Display", Georgia, serif',
+    system: 'system-ui, -apple-system, sans-serif'
+  };
+
+  function applyMobileCustomUi() {
+    const root = document.documentElement;
+    const uiOp = (typeof settings.uiOpacity === 'number' && Number.isFinite(settings.uiOpacity))
+      ? Math.min(1, Math.max(0.15, settings.uiOpacity)) : 1;
+    root.style.setProperty('--ui-opacity', String(uiOp));
+    const vOp = (typeof settings.vinylOpacity === 'number' && Number.isFinite(settings.vinylOpacity))
+      ? Math.min(1, Math.max(0, settings.vinylOpacity)) : 1;
+    root.style.setProperty('--vinyl-opacity', String(vOp));
+
+    const contrast = (settings.uiButtonHighlight === 'soft' || settings.uiButtonHighlight === 'strong')
+      ? settings.uiButtonHighlight : 'off';
+    if (contrast === 'off') delete root.dataset.uiContrast;
+    else root.dataset.uiContrast = contrast;
+
+    const fk = (settings.uiFontFamily && MOBILE_UI_FONTS[settings.uiFontFamily]) ? settings.uiFontFamily : 'default';
+    if (fk === 'default') {
+      delete root.dataset.uiFont;
+      root.style.removeProperty('--m-ui-font');
+    } else {
+      root.dataset.uiFont = fk;
+      root.style.setProperty('--m-ui-font', MOBILE_UI_FONTS[fk]);
+    }
+
+    const fc = typeof settings.uiFontColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(settings.uiFontColor) ? settings.uiFontColor : '';
+    if (fc) {
+      root.dataset.uiColor = 'custom';
+      root.style.setProperty('--text', fc);
+      root.style.setProperty('--text-muted', `color-mix(in srgb, ${fc} 74%, transparent)`);
+    } else {
+      delete root.dataset.uiColor;
+      root.style.removeProperty('--text');
+      root.style.removeProperty('--text-muted');
+    }
+
+    const nc = typeof settings.uiNavColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(settings.uiNavColor) ? settings.uiNavColor : '';
+    if (nc) {
+      root.dataset.uiNavColor = 'custom';
+      root.style.setProperty('--m-ui-nav-color', nc);
+    } else {
+      delete root.dataset.uiNavColor;
+      root.style.removeProperty('--m-ui-nav-color');
+    }
+
+    window.mintpyWallpaperVideo?.setMediaFit?.(settings.wallpaperFit || 'smart', settings.wallpaperPosX ?? 50);
+  }
 
   function ensureMobileWallpapersMigrated() {
     if (!Array.isArray(settings.savedWallpapers)) settings.savedWallpapers = [];
@@ -104,6 +173,7 @@
       document.body.classList.toggle('static-wallpaper-bg', !enabled);
     }
     window.mintpyWallpaperVideo?.setEnabled?.(enabled);
+    window.mintpyWallpaperVideo?.setMediaFit?.(settings.wallpaperFit || 'smart', settings.wallpaperPosX ?? 50);
     if (window.mintpyWallpaperVideo?.setCustomMedia) {
       window.mintpyWallpaperVideo.setCustomMedia(url, kind);
     } else {
@@ -297,7 +367,7 @@
     isPlaying = false;
     updateGlobalUI();
     consecutiveFailures++;
-    const canSkip = queue.length > 1 || isRepeat;
+    const canSkip = queue.length > 1 || repeatMode !== 'off';
     if (consecutiveFailures >= 3 || !canSkip) {
       consecutiveFailures = 0;
       showToast(`Не удалось воспроизвести: ${desc}`, 'error');
@@ -412,11 +482,12 @@
     const remaining = dur - cur;
     if (remaining > 25 || remaining <= 0) return;
 
-    if (currentIndex + 1 >= queue.length) {
+    if (repeatMode === 'one') return;
+    if (repeatMode === 'off' && currentIndex + 1 >= queue.length) {
       await maybeAutoQueueRecommended(remaining);
     }
 
-    const nextIdx = currentIndex + 1 < queue.length ? currentIndex + 1 : (isRepeat ? 0 : -1);
+    const nextIdx = currentIndex + 1 < queue.length ? currentIndex + 1 : (repeatMode === 'all' && queue.length > 1 ? 0 : -1);
     if (nextIdx < 0 || !queue[nextIdx]) return;
 
     const nextTrackData = queue[nextIdx];
@@ -450,7 +521,8 @@
     const remaining = audio.duration - audio.currentTime;
     if (remaining > cfSeconds || remaining <= 0.15) return;
 
-    if (currentIndex + 1 >= queue.length && !isRepeat) return;
+    if (repeatMode === 'one') return;
+    if (currentIndex + 1 >= queue.length && (repeatMode !== 'all' || queue.length <= 1)) return;
     const nextIdx = currentIndex + 1 < queue.length ? currentIndex + 1 : 0;
     const nextTrackData = queue[nextIdx];
     if (!nextTrackData) return;
@@ -594,11 +666,7 @@
         isPlaying = false;
         updateGlobalUI();
         if (window.mintpySleepTimer?.onTrackEnded?.()) return;
-        if (isRepeat) {
-          playTrack(currentTrack, currentIndex);
-        } else {
-          nextTrack();
-        }
+        handleMobileTrackEnded();
       } else if (event === 'error') {
         nativePaused = true;
         isPlaying = false;
@@ -645,11 +713,7 @@
       deck.onended = () => {
         if (deck === audio && !isCrossfading) {
           if (window.mintpySleepTimer?.onTrackEnded?.()) return;
-          if (isRepeat) {
-            playTrack(currentTrack, currentIndex);
-          } else {
-            nextTrack();
-          }
+          handleMobileTrackEnded();
         }
       };
 
@@ -786,15 +850,30 @@
     }
   }
 
+  function handleMobileTrackEnded() {
+    if (!queue.length) return;
+    if (repeatMode === 'one') {
+      playTrack(currentTrack, currentIndex);
+      return;
+    }
+    if (repeatMode === 'all') {
+      const nextIdx = (currentIndex + 1) % queue.length;
+      playTrack(queue[nextIdx], nextIdx);
+      return;
+    }
+    if (currentIndex + 1 < queue.length) {
+      playTrack(queue[currentIndex + 1], currentIndex + 1);
+      return;
+    }
+    isPlaying = false;
+    updateGlobalUI();
+  }
+
   function nextTrack() {
     cancelCrossfade();
     audio.volume = 1.0;
     if (!queue.length) return;
-    let nextIdx = currentIndex + 1;
-    if (nextIdx >= queue.length) {
-      if (isRepeat) nextIdx = 0;
-      else return;
-    }
+    const nextIdx = (currentIndex + 1) % queue.length;
     playTrack(queue[nextIdx], nextIdx);
   }
 
@@ -834,8 +913,13 @@
   }
 
   function toggleRepeat() {
-    isRepeat = !isRepeat;
+    if (repeatMode === 'off') repeatMode = 'all';
+    else if (repeatMode === 'all') repeatMode = 'one';
+    else repeatMode = 'off';
+    try { localStorage.setItem('mintpy-mobile-repeat', repeatMode); } catch (_) {}
     audio.loop = false;
+    const labels = { off: 'Повтор выкл', all: 'Повтор плейлиста', one: 'Повтор одного трека' };
+    showToast(labels[repeatMode], 'info');
     updateGlobalUI();
   }
 
@@ -949,7 +1033,8 @@
       homeShuffleBtn.classList.toggle('active', isShuffle);
     }
     if (homeRepeatBtn) {
-      homeRepeatBtn.classList.toggle('active', isRepeat);
+      homeRepeatBtn.classList.toggle('active', repeatMode !== 'off');
+      homeRepeatBtn.innerHTML = icon(repeatMode === 'one' ? 'repeat-one' : 'repeat');
     }
 
     if (homeFavBtn && currentTrack) {
@@ -1069,8 +1154,8 @@
           <button class="home-ctrl-btn" id="homeNextBtn" title="Следующий">
             ${icon('next')}
           </button>
-          <button class="home-ctrl-btn ${isRepeat ? 'active' : ''}" id="homeRepeatBtn" title="Повтор">
-            ${icon('repeat')}
+          <button class="home-ctrl-btn ${repeatMode !== 'off' ? 'active' : ''}" id="homeRepeatBtn" title="Повтор">
+            ${icon(repeatMode === 'one' ? 'repeat-one' : 'repeat')}
           </button>
         </div>
 
@@ -1789,10 +1874,25 @@
 
   // ==================== PLAYLIST DETAIL VIEW ====================
   async function renderPlaylistDetail(container, playlist) {
-    const tracks = playlist.tracks || [];
+    let tracks = playlist.tracks || [];
+    const findDupIds = (arr) => {
+      const seen = new Set();
+      let dups = 0;
+      for (const t of arr) {
+        if (!t || !t.id) continue;
+        const sig = String(t.title || '').toLowerCase().trim() + '|' + String(t.artist || '').toLowerCase().trim();
+        if (seen.has(t.id) || (sig.length > 2 && seen.has(sig))) dups++;
+        seen.add(t.id);
+        if (sig.length > 2) seen.add(sig);
+      }
+      return dups;
+    };
+    const dupCount = findDupIds(tracks);
+    const hasOnline = tracks.some((t) => t && t.source !== 'local' && t.id);
+
     container.innerHTML = `
       <div class="search-container view-enter">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
           <button class="track-action-btn" id="plBackBtn" title="Назад" style="width:36px;height:36px;">
             ${icon('back')}
           </button>
@@ -1807,6 +1907,15 @@
             ${icon('download')}
           </button>
         </div>
+        ${tracks.length ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            ${hasOnline ? `<button class="chip-btn" id="plCacheAllBtn">⬇ Офлайн всё</button>` : ''}
+            ${dupCount > 0 ? `<button class="chip-btn" id="plDedupeBtn">Убрать дубли (${dupCount})</button>` : ''}
+          </div>
+        ` : ''}
+        ${tracks.length > 4 ? `
+          <input type="search" id="plFilterInput" class="search-input" placeholder="Поиск внутри плейлиста..." style="width:100%;height:38px;margin-bottom:10px;font-size:13px;">
+        ` : ''}
         <div class="track-list" id="plDetailTracks">
           ${tracks.length ? '' : '<div class="empty-state"><h3>Плейлист пуст</h3><p>Добавьте треки через поиск или с главного экрана</p></div>'}
         </div>
@@ -1831,37 +1940,104 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
 
+    const cacheAllBtn = $('#plCacheAllBtn');
+    if (cacheAllBtn && bridge.downloadTrackOffline) {
+      cacheAllBtn.onclick = async () => {
+        const pending = tracks.filter((t) => t && t.source !== 'local' && t.id && !bridge.isTrackOfflineSync?.(t.id));
+        if (!pending.length) {
+          showToast('Все треки плейлиста уже доступны офлайн', 'info');
+          return;
+        }
+        cacheAllBtn.disabled = true;
+        let okCount = 0;
+        for (const t of pending) {
+          cacheAllBtn.textContent = `Кэш: ${okCount}/${pending.length}...`;
+          try {
+            await bridge.downloadTrackOffline(t);
+            okCount++;
+          } catch (_) {}
+        }
+        cacheAllBtn.disabled = false;
+        cacheAllBtn.textContent = '⬇ Офлайн всё';
+        showToast(`Сохранено офлайн: ${okCount}`, 'success');
+      };
+    }
+
+    const dedupeBtn = $('#plDedupeBtn');
+    if (dedupeBtn) {
+      dedupeBtn.onclick = async () => {
+        const seen = new Set();
+        let removed = 0;
+        for (const t of [...tracks]) {
+          if (!t || !t.id) continue;
+          const sig = String(t.title || '').toLowerCase().trim() + '|' + String(t.artist || '').toLowerCase().trim();
+          if (seen.has(t.id) || (sig.length > 2 && seen.has(sig))) {
+            removed++;
+            await bridge.removeFromPlaylist(playlist.id, t.id);
+            continue;
+          }
+          seen.add(t.id);
+          if (sig.length > 2) seen.add(sig);
+        }
+        if (removed > 0) {
+          const allPls = await bridge.getPlaylists();
+          const refreshed = allPls.find((p) => p.id === playlist.id);
+          showToast(`Удалено дубликатов: ${removed}`, 'success');
+          renderPlaylistDetail(container, refreshed || playlist);
+        }
+      };
+    }
+
     if (tracks.length) {
       const listEl = $('#plDetailTracks');
-      listEl.innerHTML = tracks.map((t, i) => `
-        <div class="track-row ${currentTrack?.id === t.id ? 'active' : ''}" data-idx="${i}" data-track-id="${esc(t.id)}" style="--row-i:${Math.min(i, 12)}">
-          <img class="track-thumb" loading="lazy" decoding="async" src="${safeArtwork(t.artwork)}" alt="">
-          <div class="track-info">
-            <span class="track-ttl">${esc(t.title)}</span>
-            <span class="track-art">${esc(t.artist)}${t.duration ? ' · ' + fmtTime(t.duration) : ''}</span>
+      let shownTracks = tracks;
+      const paintRows = (items) => {
+        shownTracks = items;
+        if (!items.length) {
+          listEl.innerHTML = '<div class="empty-state"><p>Ничего не найдено по фильтру</p></div>';
+          return;
+        }
+        listEl.innerHTML = items.map((t, i) => `
+          <div class="track-row ${currentTrack?.id === t.id ? 'active' : ''}" data-idx="${i}" data-track-id="${esc(t.id)}" style="--row-i:${Math.min(i, 12)}">
+            <img class="track-thumb" loading="lazy" decoding="async" src="${safeArtwork(t.artwork)}" alt="">
+            <div class="track-info">
+              <span class="track-ttl">${esc(t.title)}</span>
+              <span class="track-art">${esc(t.artist)}${t.duration ? ' · ' + fmtTime(t.duration) : ''}</span>
+            </div>
+            <span class="m-eq-bars ${isPlaying ? '' : 'paused'}" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button class="track-action-btn pl-remove-btn" data-idx="${i}" title="Удалить из плейлиста">
+              ${icon('trash')}
+            </button>
           </div>
-          <span class="m-eq-bars ${isPlaying ? '' : 'paused'}" aria-hidden="true"><i></i><i></i><i></i></span>
-          <button class="track-action-btn pl-remove-btn" data-idx="${i}" title="Удалить из плейлиста">
-            ${icon('trash')}
-          </button>
-        </div>
-      `).join('');
+        `).join('');
+      };
+
+      paintRows(tracks);
+
+      const filterInp = $('#plFilterInput');
+      if (filterInp) {
+        filterInp.oninput = () => {
+          const q = filterInp.value.toLowerCase().trim();
+          paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q)) : tracks);
+        };
+      }
 
       listEl.onclick = async (e) => {
         const rmBtn = e.target.closest('.pl-remove-btn');
         if (rmBtn) {
           e.stopPropagation();
           const idx = parseInt(rmBtn.dataset.idx, 10);
-          const track = tracks[idx];
+          const track = shownTracks[idx];
           if (track) {
             await bridge.removeFromPlaylist(playlist.id, track.id);
-            // Re-fetch playlist
-            const pls = await bridge.getPlaylists();
-            const updated = pls.find(p => p.id === playlist.id);
-            if (updated) {
-              renderPlaylistDetail(container, updated);
-            } else {
-              renderPlaylists(container);
+            tracks = tracks.filter((x) => x.id !== track.id);
+            playlist.tracks = tracks;
+            const q = String($('#plFilterInput')?.value || '').toLowerCase().trim();
+            paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q)) : tracks);
+            if (!tracks.length) {
+              listEl.innerHTML = '<div class="empty-state"><h3>Плейлист пуст</h3><p>Добавьте треки через поиск или с главного экрана</p></div>';
+              const pb = $('#plPlayAllBtn');
+              if (pb) pb.disabled = true;
             }
           }
           return;
@@ -1870,7 +2046,7 @@
         const row = e.target.closest('.track-row');
         if (row) {
           const idx = parseInt(row.dataset.idx, 10);
-          playTrack(tracks[idx], idx, tracks);
+          playTrack(shownTracks[idx], idx, shownTracks);
         }
       };
     }
@@ -1928,6 +2104,65 @@
             </div>
             <input type="checkbox" id="setLiveWallpaper" ${settings.liveWallpaperEnabled !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent);">
           </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Прозрачность интерфейса</span>
+              <span class="setting-desc" id="mUiOpacityVal">${Math.round((settings.uiOpacity ?? 1) * 100)}%</span>
+            </div>
+            <input type="range" id="setMobUiOpacity" min="0.15" max="1" step="0.05" value="${settings.uiOpacity ?? 1}" style="width:120px;accent-color:var(--accent);">
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Прозрачность винила</span>
+              <span class="setting-desc" id="mVinylOpacityVal">${Math.round((settings.vinylOpacity ?? 1) * 100)}%</span>
+            </div>
+            <input type="range" id="setMobVinylOpacity" min="0" max="1" step="0.05" value="${settings.vinylOpacity ?? 1}" style="width:120px;accent-color:var(--accent);">
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Выделение интерфейса</span>
+              <span class="setting-desc">Читаемость кнопок поверх обоев</span>
+            </div>
+            <select id="setMobContrast" style="background:var(--surface-solid);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:6px 10px;font-size:12px;">
+              <option value="off" ${(settings.uiButtonHighlight || 'off') === 'off' ? 'selected' : ''}>Стандартное</option>
+              <option value="soft" ${settings.uiButtonHighlight === 'soft' ? 'selected' : ''}>Подсветка текста</option>
+              <option value="strong" ${settings.uiButtonHighlight === 'strong' ? 'selected' : ''}>Матовая дымка</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Шрифт</span>
+            </div>
+            <select id="setMobFont" style="background:var(--surface-solid);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:6px 10px;font-size:12px;">
+              <option value="default" ${(settings.uiFontFamily || 'default') === 'default' ? 'selected' : ''}>По умолчанию</option>
+              <option value="inter" ${settings.uiFontFamily === 'inter' ? 'selected' : ''}>Inter</option>
+              <option value="montserrat" ${settings.uiFontFamily === 'montserrat' ? 'selected' : ''}>Montserrat</option>
+              <option value="rubik" ${settings.uiFontFamily === 'rubik' ? 'selected' : ''}>Rubik</option>
+              <option value="mono" ${settings.uiFontFamily === 'mono' ? 'selected' : ''}>JetBrains Mono</option>
+              <option value="serif" ${settings.uiFontFamily === 'serif' ? 'selected' : ''}>Playfair Display</option>
+              <option value="system" ${settings.uiFontFamily === 'system' ? 'selected' : ''}>Системный</option>
+            </select>
+          </div>
+          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:8px;">
+            <span class="setting-title">Цвет основного текста</span>
+            <div class="m-color-bar">
+              ${['#ffffff', '#fff4e0', '#dff6ff', '#8ef6ff', '#14171c'].map((hex) =>
+                `<button type="button" class="m-color-swatch font-sw ${(settings.uiFontColor || '').toLowerCase() === hex ? 'active' : ''}" data-color="${hex}" style="background:${hex};"></button>`
+              ).join('')}
+              <input type="color" id="setMobFontColor" value="${/^#[0-9a-fA-F]{6}$/.test(settings.uiFontColor || '') ? settings.uiFontColor : '#ffffff'}" style="width:28px;height:28px;border:none;background:none;padding:0;">
+              <button type="button" class="chip-btn" id="resetMobFontColor" style="padding:4px 10px;">Авто</button>
+            </div>
+          </div>
+          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:8px;">
+            <span class="setting-title">Цвет текста меню и навигации</span>
+            <div class="m-color-bar">
+              ${['#ffffff', '#fff4e0', '#dff6ff', '#8ef6ff', '#ffb4c2', '#14171c'].map((hex) =>
+                `<button type="button" class="m-color-swatch nav-sw ${(settings.uiNavColor || '').toLowerCase() === hex ? 'active' : ''}" data-color="${hex}" style="background:${hex};"></button>`
+              ).join('')}
+              <input type="color" id="setMobNavColor" value="${/^#[0-9a-fA-F]{6}$/.test(settings.uiNavColor || '') ? settings.uiNavColor : '#ffffff'}" style="width:28px;height:28px;border:none;background:none;padding:0;">
+              <button type="button" class="chip-btn" id="resetMobNavColor" style="padding:4px 10px;">Авто</button>
+            </div>
+          </div>
         </div>
 
         <!-- 2a. Saved Wallpapers Gallery -->
@@ -1936,7 +2171,24 @@
             <div class="group-title" style="margin:0;">🖼️ Мои обои</div>
             <button class="action-btn" id="addMobileWpBtn" style="flex:0 0 auto;padding:6px 12px;font-size:12px;">+ Добавить</button>
           </div>
-          <div class="setting-desc">Все загруженные видео (.mp4, .webm) и фото сохраняются с мини-превью для быстрого выбора.</div>
+          <div class="setting-desc">Загруженные видео (.mp4, .webm) и фото. Широкие видео в режиме «Авто» показываются целиком с мягкой подсветкой краёв, без обрезки.</div>
+          <div style="margin-top:8px;">
+            <div class="setting-desc" style="margin-bottom:6px;">Масштаб обоев</div>
+            <div class="segmented-control" id="mobWpFitRow">
+              <button type="button" class="segment-btn ${(settings.wallpaperFit || 'smart') === 'smart' ? 'active' : ''}" data-wpfit="smart">Авто</button>
+              <button type="button" class="segment-btn ${settings.wallpaperFit === 'cover' ? 'active' : ''}" data-wpfit="cover">Заполнить</button>
+              <button type="button" class="segment-btn ${settings.wallpaperFit === 'contain' ? 'active' : ''}" data-wpfit="contain">Целиком</button>
+            </div>
+          </div>
+          ${settings.wallpaperFit === 'cover' ? `
+            <div class="setting-row" style="margin-top:8px;">
+              <div class="setting-label">
+                <span class="setting-title">Смещение кадра (влево/вправо)</span>
+                <span class="setting-desc" id="mWpPosVal">${settings.wallpaperPosX ?? 50}%</span>
+              </div>
+              <input type="range" id="setMobWpPosX" min="0" max="100" step="2" value="${settings.wallpaperPosX ?? 50}" style="width:120px;accent-color:var(--accent);">
+            </div>
+          ` : ''}
           <div class="m-wp-grid" id="mobileWpGrid">
             <div class="m-wp-card ${!settings.activeWallpaperId ? 'active' : ''}" data-wpid="">
               <div class="m-wp-thumb">
@@ -1967,7 +2219,6 @@
           <div class="group-title">✨ Инструменты</div>
           <div class="backup-actions" style="flex-wrap:wrap;">
             <button class="action-btn" id="setHistoryBtn">${icon('history')} <span>История</span></button>
-            <button class="action-btn" id="setAmbientBtn">${icon('leaf')} <span>Атмосфера</span></button>
             <button class="action-btn" id="setSleepBtn">${icon('timer')} <span>Таймер сна</span></button>
           </div>
         </div>
@@ -2052,13 +2303,22 @@
           </div>
         </div>
 
-        <!-- 6. App Info -->
+        <!-- 6. App Info & Updates -->
         <div class="settings-group">
-          <div class="group-title">ℹ️ О MintPy Mobile</div>
+          <div class="group-title">ℹ️ О MintPy Mobile и обновления</div>
           <div class="setting-desc" style="line-height:1.6;">
-            <strong>MintPy Mobile v${window.MINTPY_VERSION || '6.0.0'}</strong><br>
+            <strong>MintPy Mobile v${window.MINTPY_VERSION || '6.2.3'}</strong><br>
             Автор: <strong>Иван Dasert</strong><br>
-            Портативный дзэн-плеер с фоновыми атмосферами.
+            Портативный дзэн-плеер с живыми обоями и офлайн-кэшем.
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">Уведомлять о новых версиях</span>
+            </div>
+            <input type="checkbox" id="setMobAutoUpdates" ${settings.autoCheckUpdates !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent);">
+          </div>
+          <div class="backup-actions" style="margin-top:6px;">
+            <button class="action-btn" id="mobCheckUpdateBtn">Проверить обновления</button>
           </div>
         </div>
       </div>
@@ -2101,6 +2361,128 @@
       };
     }
 
+    const mobUiOp = $('#setMobUiOpacity');
+    if (mobUiOp) {
+      mobUiOp.oninput = (e) => {
+        const v = Math.min(1, Math.max(0.15, Number(e.target.value) || 1));
+        settings.uiOpacity = v;
+        const lbl = $('#mUiOpacityVal');
+        if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const mobVinylOp = $('#setMobVinylOpacity');
+    if (mobVinylOp) {
+      mobVinylOp.oninput = (e) => {
+        const v = Math.min(1, Math.max(0, Number(e.target.value) || 0));
+        settings.vinylOpacity = v;
+        const lbl = $('#mVinylOpacityVal');
+        if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const mobContrast = $('#setMobContrast');
+    if (mobContrast) {
+      mobContrast.onchange = (e) => {
+        settings.uiButtonHighlight = e.target.value;
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const mobFont = $('#setMobFont');
+    if (mobFont) {
+      mobFont.onchange = (e) => {
+        settings.uiFontFamily = e.target.value;
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const bindColorRow = (swSelector, inpSelector, resetSelector, key) => {
+      const inp = $(inpSelector);
+      const syncSw = (val) => {
+        const low = String(val || '').toLowerCase();
+        container.querySelectorAll(swSelector).forEach((b) => {
+          b.classList.toggle('active', b.dataset.color.toLowerCase() === low);
+        });
+      };
+      if (inp) {
+        inp.oninput = (e) => {
+          settings[key] = e.target.value;
+          syncSw(e.target.value);
+          applyMobileCustomUi();
+          bridge.saveSettings(settings);
+        };
+      }
+      container.querySelectorAll(swSelector).forEach((sw) => {
+        sw.onclick = () => {
+          settings[key] = sw.dataset.color || '';
+          if (inp && settings[key]) inp.value = settings[key];
+          syncSw(settings[key]);
+          applyMobileCustomUi();
+          bridge.saveSettings(settings);
+        };
+      });
+      const rst = $(resetSelector);
+      if (rst) {
+        rst.onclick = () => {
+          settings[key] = '';
+          syncSw('');
+          applyMobileCustomUi();
+          bridge.saveSettings(settings);
+        };
+      }
+    };
+    bindColorRow('.font-sw', '#setMobFontColor', '#resetMobFontColor', 'uiFontColor');
+    bindColorRow('.nav-sw', '#setMobNavColor', '#resetMobNavColor', 'uiNavColor');
+
+    container.querySelectorAll('#mobWpFitRow .segment-btn').forEach((btn) => {
+      btn.onclick = () => {
+        settings.wallpaperFit = btn.dataset.wpfit || 'smart';
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+        renderSettings(container, false);
+      };
+    });
+
+    const wpPosInp = $('#setMobWpPosX');
+    if (wpPosInp) {
+      wpPosInp.oninput = (e) => {
+        settings.wallpaperPosX = Number(e.target.value) || 50;
+        const lbl = $('#mWpPosVal');
+        if (lbl) lbl.textContent = `${settings.wallpaperPosX}%`;
+        applyMobileCustomUi();
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const autoUpdEl = $('#setMobAutoUpdates');
+    if (autoUpdEl) {
+      autoUpdEl.onchange = (e) => {
+        settings.autoCheckUpdates = e.target.checked;
+        bridge.saveSettings(settings);
+      };
+    }
+
+    const checkUpdBtn = $('#mobCheckUpdateBtn');
+    if (checkUpdBtn) {
+      checkUpdBtn.onclick = async () => {
+        checkUpdBtn.disabled = true;
+        checkUpdBtn.textContent = 'Проверяем...';
+        try {
+          await checkMobileAppUpdate(true);
+        } finally {
+          checkUpdBtn.disabled = false;
+          checkUpdBtn.textContent = 'Проверить обновления';
+        }
+      };
+    }
+
     hydrateMobileWallpaperThumbs();
 
     const addMobileWpBtn = $('#addMobileWpBtn');
@@ -2136,7 +2518,14 @@
         updateDynamicArtBg();
         bridge.saveSettings(settings);
         await syncMobileWallpaperVideo();
-        showToast(`Обои сохранены: ${entry.name}`, 'success');
+        setTimeout(() => {
+          const info = window.mintpyWallpaperVideo?.getMediaInfo?.();
+          if (info && info.isLandscape && (settings.wallpaperFit || 'smart') === 'smart') {
+            showToast('Широкое видео: включён умный показ целиком без обрезки ✨', 'info');
+          } else {
+            showToast(`Обои сохранены: ${entry.name}`, 'success');
+          }
+        }, 450);
         renderSettings(container, false);
       };
     }
@@ -2183,9 +2572,6 @@
 
     const setHistBtn = $('#setHistoryBtn');
     if (setHistBtn) setHistBtn.onclick = () => navigate('history');
-
-    const setAmbBtn = $('#setAmbientBtn');
-    if (setAmbBtn) setAmbBtn.onclick = () => window.mintpyAmbient && window.mintpyAmbient.toggle();
 
     const setSleepBtn = $('#setSleepBtn');
     if (setSleepBtn) setSleepBtn.onclick = () => window.mintpySleepTimer && window.mintpySleepTimer.toggle();
@@ -2356,11 +2742,15 @@
     };
     applyStyle(settings.style || 'zen');
     applyAppearance(settings.appearance || 'dark');
+    applyMobileCustomUi();
     updateThemeButtonUI();
     syncNativeEq();
     syncPlaybackSpeed();
     updateDynamicArtBg();
     syncMobileWallpaperVideo();
+    if (settings.autoCheckUpdates !== false) {
+      setTimeout(() => checkMobileAppUpdate(false), 3000);
+    }
 
     const styleTag = $('#headerStyleTag');
     if (styleTag) {
@@ -2392,15 +2782,12 @@
     $('#miniPlayBtn').onclick = togglePlay;
     $('#miniNextBtn').onclick = nextTrack;
 
-    // Header Action Buttons (Theme Switcher, History, Ambient Soundscapes, Sleep Timer)
+    // Header Action Buttons (Theme Switcher, History, Sleep Timer)
     const themeBtn = $('#headerThemeBtn');
     if (themeBtn) themeBtn.onclick = toggleTheme;
 
     const histBtn = $('#headerHistoryBtn');
     if (histBtn) histBtn.onclick = () => navigate('history');
-
-    const ambBtn = $('#headerAmbientBtn');
-    if (ambBtn) ambBtn.onclick = () => window.mintpyAmbient && window.mintpyAmbient.toggle();
 
     const sleepBtn = $('#headerSleepBtn');
     if (sleepBtn) sleepBtn.onclick = () => window.mintpySleepTimer && window.mintpySleepTimer.toggle();
@@ -2509,6 +2896,87 @@
     // Render initial Home view
     navigate('home');
     console.log('MintPy Mobile App ready.');
+  }
+
+  function compareSemver(a, b) {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da !== db) return da > db ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function showMobileUpdateModal(info) {
+    if (!info || document.querySelector('.m-update-overlay')) return;
+    const curVer = String(info.currentVersion || window.MINTPY_VERSION || '6.2.3').replace(/^v/i, '');
+    const newVer = String(info.latestVersion || '').replace(/^v/i, '');
+    const url = info.htmlUrl || 'https://github.com/dasert45t15/MintPy/releases/latest';
+    const notes = String(info.notes || '').trim().slice(0, 700);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'm-update-overlay';
+    overlay.innerHTML = `
+      <div class="m-update-card">
+        <div class="m-update-head">
+          <img src="../assets/mintpy-logo.png" alt="MintPy">
+          <div>
+            <span class="m-update-badge">✨ НОВАЯ ВЕРСИЯ</span>
+            <h3 style="margin:4px 0 0;font-size:17px;">Доступно обновление</h3>
+          </div>
+        </div>
+        <div class="m-update-ver"><span>v${esc(curVer)}</span><span>→</span><span style="color:var(--accent);">v${esc(newVer)}</span></div>
+        ${notes ? `<div class="m-update-notes">${esc(notes)}</div>` : ''}
+        <button type="button" class="search-go-btn" id="mUpdDownloadBtn" style="width:100%;height:40px;font-size:14px;">Скачать на GitHub</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" class="action-btn" id="mUpdLaterBtn">Позже</button>
+          <button type="button" class="action-btn" id="mUpdNeverBtn">Не напоминать</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+    $('#mUpdDownloadBtn').onclick = () => {
+      window.open(url, '_blank', 'noopener');
+      overlay.remove();
+    };
+    $('#mUpdLaterBtn').onclick = () => overlay.remove();
+    $('#mUpdNeverBtn').onclick = () => {
+      settings.autoCheckUpdates = false;
+      bridge.saveSettings(settings);
+      const tgl = $('#setMobAutoUpdates');
+      if (tgl) tgl.checked = false;
+      showToast('Уведомления при запуске отключены', 'info');
+      overlay.remove();
+    };
+  }
+
+  async function checkMobileAppUpdate(manual = false) {
+    const curVer = String(window.MINTPY_VERSION || '6.2.3').replace(/^v/i, '');
+    try {
+      const resp = await fetch('https://api.github.com/repos/dasert45t15/MintPy/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' }
+      });
+      if (!resp.ok) {
+        if (manual) showToast('Не удалось проверить обновления', 'error');
+        return;
+      }
+      const j = await resp.json();
+      const latest = String(j.tag_name || '').replace(/^v/i, '');
+      if (latest && compareSemver(latest, curVer) > 0) {
+        showMobileUpdateModal({
+          currentVersion: curVer,
+          latestVersion: latest,
+          htmlUrl: j.html_url || 'https://github.com/dasert45t15/MintPy/releases/latest',
+          notes: j.body || ''
+        });
+      } else if (manual) {
+        showToast(`У вас актуальная версия MintPy v${curVer}`, 'info');
+      }
+    } catch (_) {
+      if (manual) showToast('Нет соединения с GitHub', 'error');
+    }
   }
 
   window.addEventListener('DOMContentLoaded', init);
