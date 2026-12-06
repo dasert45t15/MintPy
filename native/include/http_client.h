@@ -45,8 +45,8 @@ class HttpClient {
   static nlohmann::json youtube_search(const std::string& query, int max_results = 24);
   static nlohmann::json youtube_lookup_video(const std::string& video_id);
 
-  // Genuine Music-only related tracks for smart recommendations & auto-queue
-  static nlohmann::json youtube_related(const std::string& video_id, int max_results = 16);
+  // Genuine Music-only related tracks via YouTube Music RDAMVM/RDAT radio + fallback
+  static nlohmann::json youtube_related(const std::string& video_id, int max_results = 25, const std::string& mode = "all");
 
   // Thread-safe single-flight cached YouTube stream resolver (fast ANDROID_VR -> yt-dlp -g -> Innertube fallbacks)
   static ResolvedStream resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path = L"", bool force_ytdlp = false);

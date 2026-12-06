@@ -219,3 +219,134 @@ test('MintPyEQ provides 10-band graphic EQ presets and migrates legacy 3-band se
   assert.equal(migrated[0], 6);
   assert.equal(migrated[9], -4);
 });
+
+test('parseYouTubeMusicRadio() parses direct & wrapped RDAMVM items and skips non-music/seed tracks', () => {
+  const mockRadio = {
+    contents: {
+      singleColumnMusicWatchNextResultsRenderer: {
+        tabbedRenderer: {
+          watchNextTabbedResultsRenderer: {
+            tabs: [{
+              tabRenderer: {
+                content: {
+                  musicQueueRenderer: {
+                    content: {
+                      playlistPanelRenderer: {
+                        contents: [
+                          {
+                            playlistPanelVideoRenderer: {
+                              videoId: 'seed0000001',
+                              title: { runs: [{ text: 'Seed Song' }] },
+                              longBylineText: { runs: [{ text: 'Seed Artist' }] },
+                              lengthText: { runs: [{ text: '3:10' }] }
+                            }
+                          },
+                          {
+                            playlistPanelVideoRenderer: {
+                              videoId: 'trk11111111',
+                              title: { runs: [{ text: 'Blinding Lights' }] },
+                              longBylineText: { runs: [{ text: 'The Weeknd' }, { text: ' • ' }, { text: 'After Hours' }, { text: ' • ' }, { text: '2020' }] },
+                              lengthText: { runs: [{ text: '3:20' }] },
+                              thumbnail: { thumbnails: [{ url: 'https://img/low.jpg' }, { url: 'https://img/hi.jpg' }] }
+                            }
+                          },
+                          {
+                            playlistPanelVideoWrapperRenderer: {
+                              primaryRenderer: {
+                                playlistPanelVideoRenderer: {
+                                  videoId: 'trk22222222',
+                                  title: { runs: [{ text: 'Starboy' }] },
+                                  longBylineText: { runs: [{ text: 'The Weeknd' }] },
+                                  lengthText: { simpleText: '3:50' },
+                                  thumbnail: { thumbnails: [{ url: 'https://img/sb.jpg' }] }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            playlistPanelVideoRenderer: {
+                              videoId: 'mix99999999',
+                              title: { runs: [{ text: '5 Hour Podcast Interview' }] },
+                              longBylineText: { runs: [{ text: 'Talk Radio' }] },
+                              lengthText: { runs: [{ text: '5:00:00' }] }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }]
+          }
+        }
+      }
+    }
+  };
+
+  const radio = U.parseYouTubeMusicRadio(mockRadio, 25, 'seed0000001');
+  assert.equal(radio.length, 2);
+  assert.deepEqual(radio[0], {
+    id: 'yt:trk11111111',
+    title: 'Blinding Lights',
+    artist: 'The Weeknd',
+    album: 'After Hours',
+    artwork: 'https://img/hi.jpg',
+    duration: 200,
+    source: 'youtube'
+  });
+  assert.equal(radio[1].id, 'yt:trk22222222');
+  assert.equal(radio[1].duration, 230);
+});
+
+test('normalizeTrackSignature() collapses official video/audio/remaster variants to a matching signature', () => {
+  const s1 = U.normalizeTrackSignature({ artist: 'The Weeknd', title: 'Blinding Lights (Official Video)' });
+  const s2 = U.normalizeTrackSignature({ artist: 'The Weeknd - Topic', title: 'Blinding Lights [Remastered 4K]' });
+  assert.equal(s1, 'the weeknd::blinding lights');
+  assert.equal(s1, s2);
+});
+
+test('rankWaveCandidates() excludes history/dislikes/duplicates, caps artist repetition, and applies wave mode scoring', () => {
+  const candidates = [{
+    reason: 'Similar',
+    tracks: [
+      { id: 'yt:hist1111111', title: 'Played Track', artist: 'Artist A', duration: 200 },
+      { id: 'yt:dup22222222', title: 'Played Track (Official Audio)', artist: 'Artist A', duration: 205 },
+      { id: 'yt:dis33333333', title: 'Blocked Song', artist: 'Artist B', duration: 190 },
+      { id: 'yt:fam44444444', title: 'Known Artist Song', artist: 'Fav Artist', duration: 210 },
+      { id: 'yt:new55555555', title: 'Fresh Discovery 1', artist: 'New Artist 1', duration: 195 },
+      { id: 'yt:new66666666', title: 'Fresh Discovery 2', artist: 'New Artist 1', duration: 205 },
+      { id: 'yt:new77777777', title: 'Fresh Discovery 3', artist: 'New Artist 1', duration: 215 }
+    ]
+  }];
+  const taste = { artists: {}, dislikedIds: ['yt:dis33333333'], dislikedSigs: [] };
+  const history = [{ id: 'yt:hist1111111', title: 'Played Track', artist: 'Artist A', duration: 200 }];
+  const favorites = [{ id: 'yt:fav00000001', title: 'Old Hit', artist: 'Fav Artist', duration: 200 }];
+
+  const discoverList = U.rankWaveCandidates(candidates, {
+    mode: 'discover',
+    context: 'wave',
+    history,
+    favorites,
+    tasteProfile: taste,
+    maxResults: 5,
+    maxPerArtist: 2
+  });
+  assert.equal(discoverList.some((t) => t.id === 'yt:hist1111111'), false);
+  assert.equal(discoverList.some((t) => t.id === 'yt:dup22222222'), false);
+  assert.equal(discoverList.some((t) => t.id === 'yt:dis33333333'), false);
+  // New Artist 1 capped at 2 tracks max, ranked above Fav Artist in discover mode
+  assert.equal(discoverList[0].artist, 'New Artist 1');
+  assert.equal(discoverList.filter((t) => t.artist === 'New Artist 1').length, 2);
+
+  const familiarList = U.rankWaveCandidates(candidates, {
+    mode: 'familiar',
+    context: 'wave',
+    history,
+    favorites,
+    tasteProfile: taste,
+    maxResults: 5,
+    maxPerArtist: 2
+  });
+  assert.equal(familiarList[0].id, 'yt:fam44444444');
+});

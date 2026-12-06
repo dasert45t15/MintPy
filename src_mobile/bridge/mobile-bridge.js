@@ -279,7 +279,7 @@
     fetchText: (url) => net.getUrl(url),
 
     searchTracks: (query) => yt.searchTracks(query),
-    getRelatedTracks: (videoId) => yt.getRelatedTracks(videoId),
+    getRelatedTracks: (videoId, mode) => yt.getRelatedTracks(videoId, mode || 'all'),
 
     getTrackAudioUrl: async (track) => {
       if (!track) return '';

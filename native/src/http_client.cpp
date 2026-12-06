@@ -930,13 +930,143 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
   return tracks;
 }
 
-nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int max_results) {
+nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int max_results, const std::string& mode) {
   nlohmann::json out = nlohmann::json::array();
   std::string vid = raw_video_id;
   if (vid.rfind("yt:", 0) == 0) vid = vid.substr(3);
   static const std::regex id_re(R"(^[A-Za-z0-9_-]{11}$)");
   if (!std::regex_match(vid, id_re)) return out;
 
+  std::unordered_set<std::string> seen{vid};
+
+  auto fetch_ytm_radio = [&](const std::string& playlist_prefix, const std::string& params) {
+    if (static_cast<int>(out.size()) >= max_results) return;
+    nlohmann::json payload = {
+        {"context", {{"client", {{"clientName", "WEB_REMIX"}, {"clientVersion", "1.20250317.01.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
+        {"videoId", vid},
+        {"playlistId", playlist_prefix + vid},
+        {"isAudioOnly", true},
+        {"enablePersistentPlaylistPanel", true}
+    };
+    if (!params.empty()) payload["params"] = params;
+
+    auto resp = request(
+        "POST",
+        "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+        payload.dump(),
+        {{"Content-Type", "application/json"},
+         {"Accept", "application/json"},
+         {"Origin", "https://music.youtube.com"},
+         {"Referer", "https://music.youtube.com/"}},
+        9000);
+    if (!resp.ok() || resp.body.empty()) return;
+
+    try {
+      auto data = nlohmann::json::parse(resp.body);
+      const auto& contents = data["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]
+                                 ["watchNextTabbedResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]
+                                 ["musicQueueRenderer"]["content"]["playlistPanelRenderer"]["contents"];
+      if (!contents.is_array()) return;
+
+      for (const auto& item : contents) {
+        const nlohmann::json* r = nullptr;
+        if (item.contains("playlistPanelVideoRenderer") && item["playlistPanelVideoRenderer"].is_object()) {
+          r = &item["playlistPanelVideoRenderer"];
+        } else if (item.contains("playlistPanelVideoWrapperRenderer")) {
+          const auto& primary = item["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"];
+          if (primary.is_object()) r = &primary;
+        }
+        if (!r) continue;
+
+        std::string cid = r->value("videoId", "");
+        if (cid.size() != 11 || seen.count(cid)) continue;
+
+        std::string title;
+        try {
+          if (r->contains("title") && (*r)["title"].contains("runs") && (*r)["title"]["runs"].is_array()) {
+            for (const auto& run : (*r)["title"]["runs"]) {
+              title += run.value("text", "");
+            }
+          } else if (r->contains("title") && (*r)["title"].contains("simpleText")) {
+            title = (*r)["title"].value("simpleText", "");
+          }
+        } catch (...) {}
+        if (title.empty()) continue;
+
+        std::string artist = "YouTube Music";
+        std::string album;
+        try {
+          const nlohmann::json* runs = nullptr;
+          if (r->contains("longBylineText") && (*r)["longBylineText"].contains("runs") && (*r)["longBylineText"]["runs"].is_array()) {
+            runs = &(*r)["longBylineText"]["runs"];
+          } else if (r->contains("shortBylineText") && (*r)["shortBylineText"].contains("runs") && (*r)["shortBylineText"]["runs"].is_array()) {
+            runs = &(*r)["shortBylineText"]["runs"];
+          }
+          if (runs) {
+            std::vector<std::string> parts;
+            for (const auto& run : *runs) {
+              std::string s = run.value("text", "");
+              while (!s.empty() && s.front() == ' ') s.erase(s.begin());
+              while (!s.empty() && s.back() == ' ') s.pop_back();
+              if (s.empty() || s == "•" || s == "\xE2\x80\xA2" || s == "\xC2\xB7" || s == "," || s == "&") continue;
+              parts.push_back(std::move(s));
+            }
+            if (!parts.empty()) artist = parts[0];
+            if (parts.size() >= 2 && parts[1].size() != 4 && parts[1].find(':') == std::string::npos) {
+              album = parts[1];
+            }
+          }
+        } catch (...) {}
+
+        std::string dur_txt;
+        try {
+          if (r->contains("lengthText")) {
+            const auto& lt = (*r)["lengthText"];
+            if (lt.contains("runs") && lt["runs"].is_array() && !lt["runs"].empty()) {
+              dur_txt = lt["runs"][0].value("text", "");
+            } else {
+              dur_txt = lt.value("simpleText", "");
+            }
+          }
+        } catch (...) {}
+        int dur_sec = parse_duration_str(dur_txt);
+        if (dur_sec < 35 || dur_sec > 900) continue;
+        if (contains_non_music_spam(title, artist, "")) continue;
+
+        std::string artwork;
+        try {
+          const auto& thumbs = (*r)["thumbnail"]["thumbnails"];
+          if (thumbs.is_array() && !thumbs.empty()) artwork = thumbs.back().value("url", "");
+        } catch (...) {}
+
+        seen.insert(cid);
+        out.push_back({
+            {"id", "yt:" + cid},
+            {"title", title},
+            {"artist", artist},
+            {"album", album},
+            {"artwork", artwork},
+            {"duration", dur_sec},
+            {"source", "youtube"}
+        });
+        if (static_cast<int>(out.size()) >= max_results) break;
+      }
+    } catch (...) {}
+  };
+
+  if (mode == "chill") fetch_ytm_radio("RDAMVM", "wAEB8gECGAQ=");
+  else if (mode == "upbeat") fetch_ytm_radio("RDATmYv", "");
+  else if (mode == "discover") fetch_ytm_radio("RDATpXv", "");
+  else if (mode == "familiar") fetch_ytm_radio("RDATiXv", "");
+  else fetch_ytm_radio("RDAMVM", "");
+
+  if (mode != "all" && static_cast<int>(out.size()) < 6) {
+    fetch_ytm_radio("RDAMVM", "");
+  }
+
+  if (static_cast<int>(out.size()) >= 4) return out;
+
+  // Fallback to standard YouTube WatchNext (WEB + MUSIC badge)
   nlohmann::json payload = {
       {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
       {"videoId", vid}
@@ -949,7 +1079,6 @@ nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int 
     auto data = nlohmann::json::parse(resp.body);
     const auto& results = data["contents"]["twoColumnWatchNextResults"]["secondaryResults"]["secondaryResults"]["results"];
     if (!results.is_array()) return out;
-    std::unordered_set<std::string> seen{vid};
 
     for (const auto& item : results) {
       if (item.contains("lockupViewModel")) {

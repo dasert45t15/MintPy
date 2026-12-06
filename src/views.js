@@ -4,6 +4,9 @@
 // ==================== ACCURATE MUSIC WAVE RECOMMENDATIONS ====================
 let autoQueueInProgress = false;
 window._smartRecommendations = null;
+window._waveMode = (typeof localStorage !== 'undefined' && localStorage.getItem('mintpy-wave-mode')) || 'all';
+window._recentWaveSeedIds = window._recentWaveSeedIds || [];
+const WAVE_MODES = ['all', 'discover', 'familiar', 'chill', 'upbeat'];
 
 function extractYtVideoId(track) {
   if (!track || !track.id) return '';
@@ -13,8 +16,13 @@ function extractYtVideoId(track) {
   return /^[A-Za-z0-9_-]{11}$/.test(vid) ? vid : '';
 }
 
-async function fetchSmartRecommendations(forceRefresh = false) {
-  if (!forceRefresh && Array.isArray(window._smartRecommendations) && window._smartRecommendations.length > 0) {
+async function fetchSmartRecommendations(forceRefresh = false, opts = {}) {
+  const U = window.MintPyUtils || {};
+  const context = opts.context || 'wave';
+  const mode = opts.mode || window._waveMode || 'all';
+  const rotateSeeds = Boolean(opts.rotateSeeds);
+
+  if (context === 'wave' && !forceRefresh && Array.isArray(window._smartRecommendations) && window._smartRecommendations.length > 0) {
     return window._smartRecommendations;
   }
 
@@ -23,65 +31,56 @@ async function fetchSmartRecommendations(forceRefresh = false) {
     bridge.getFavorites().catch(() => [])
   ]);
 
-  const knownIds = new Set([
-    ...(queue || []).map((t) => t.id),
-    currentTrack ? currentTrack.id : null
-  ].filter(Boolean));
+  const tasteProfile = U.loadTasteProfile ? U.loadTasteProfile() : { artists: {}, dislikedIds: [], dislikedSigs: [] };
+  const recentSeedIds = context === 'wave' ? (window._recentWaveSeedIds || []) : [];
 
-  // Build up to 3 concrete YouTube song seeds from what the user ACTUALLY listens to
-  const seeds = [];
-  const usedSeedIds = new Set();
-  const pushSeed = (track, reasonKey) => {
-    const vid = extractYtVideoId(track);
-    if (!vid || usedSeedIds.has(vid)) return;
-    usedSeedIds.add(vid);
-    seeds.push({ vid, track, reason: tr(reasonKey) });
-  };
+  const seeds = U.pickWaveSeeds
+    ? U.pickWaveSeeds({
+        currentTrack,
+        favorites: favs,
+        history,
+        mode,
+        context,
+        tasteProfile,
+        recentSeedIds: rotateSeeds ? recentSeedIds : [],
+        maxSeeds: context === 'autoplay' ? 1 : 3
+      })
+    : [];
 
-  if (currentTrack) pushSeed(currentTrack, 'rec_reason_current');
-  for (const f of favs.slice(0, 6)) {
-    if (seeds.length >= 3) break;
-    pushSeed(f, 'rec_reason_fav');
-  }
-  for (const h of history.slice(0, 10)) {
-    if (seeds.length >= 3) break;
-    pushSeed(h, 'rec_reason_hist');
+  if (context === 'wave' && seeds.length > 0) {
+    const nextRecent = [...recentSeedIds, ...seeds.map((s) => s.vid)];
+    window._recentWaveSeedIds = nextRecent.slice(-9);
   }
 
-  const results = [];
-  const artistCap = new Map();
-  const canAddTrack = (t) => {
-    if (!t || !t.id || knownIds.has(t.id)) return false;
-    if (window.MintPyUtils?.isLikelyMusicTrack && !window.MintPyUtils.isLikelyMusicTrack(t)) return false;
-    const artKey = String(t.artist || '').toLowerCase().trim();
-    if (artKey && (artistCap.get(artKey) || 0) >= 2) return false;
-    return true;
-  };
-  const commitTrack = (t, reason) => {
-    knownIds.add(t.id);
-    const artKey = String(t.artist || '').toLowerCase().trim();
-    if (artKey) artistCap.set(artKey, (artistCap.get(artKey) || 0) + 1);
-    t._matchReason = reason;
-    results.push(t);
-  };
-
+  const candidateGroups = [];
   if (seeds.length > 0 && typeof bridge.getRelatedTracks === 'function') {
     const lists = await Promise.all(
-      seeds.map((s) => bridge.getRelatedTracks(s.vid).catch(() => []))
+      seeds.map((s) => bridge.getRelatedTracks(s.vid, mode).catch(() => []))
     );
-    // Round-robin interleave across seed waves for rich variety in the user's exact vibe
-    for (let idx = 0; idx < 12 && results.length < 8; idx++) {
-      for (let sIdx = 0; sIdx < lists.length && results.length < 8; sIdx++) {
-        const candidate = lists[sIdx]?.[idx];
-        if (candidate && canAddTrack(candidate)) {
-          commitTrack(candidate, seeds[sIdx].reason);
-        }
-      }
-    }
+    lists.forEach((tracks, i) => {
+      candidateGroups.push({
+        tracks: Array.isArray(tracks) ? tracks : [],
+        reason: tr(seeds[i]?.reasonKey || 'rec_reason_current')
+      });
+    });
   }
 
-  // Fallback for users who only played local tracks or unresolved tracks so far
-  if (results.length < 6) {
+  const rankOpts = {
+    mode,
+    context,
+    queue,
+    currentTrack,
+    history,
+    favorites: favs,
+    tasteProfile,
+    maxResults: context === 'autoplay' ? 4 : 8,
+    maxPerArtist: context === 'autoplay' ? 1 : 2
+  };
+
+  let results = U.rankWaveCandidates ? U.rankWaveCandidates(candidateGroups, rankOpts) : [];
+
+  // Fallback for users with only local/unresolved tracks so far
+  if (results.length < (context === 'autoplay' ? 3 : 6)) {
     const artistScores = new Map();
     const bump = (a, w) => {
       const clean = String(a || '').replace(/[\r\n\t]+/g, ' ').trim();
@@ -89,27 +88,27 @@ async function fetchSmartRecommendations(forceRefresh = false) {
       artistScores.set(clean, (artistScores.get(clean) || 0) + w);
     };
     if (currentTrack?.artist) bump(currentTrack.artist, 10);
-    favs.slice(0, 12).forEach((f) => bump(f.artist, 6));
-    history.slice(0, 20).forEach((h, i) => bump(h.artist, i < 6 ? 4 : 2));
+    if (context === 'wave') {
+      favs.slice(0, 12).forEach((f) => bump(f.artist, 6));
+      history.slice(0, 20).forEach((h, i) => bump(h.artist, i < 6 ? 4 : 2));
+    }
 
     const topArtists = Array.from(artistScores.entries())
       .sort((a, b) => b[1] - a[1])
       .map((e) => e[0])
-      .slice(0, 3);
+      .slice(0, context === 'autoplay' ? 1 : 3);
 
+    const searchGroups = [...candidateGroups];
     for (const artist of topArtists) {
-      if (results.length >= 8) break;
       try {
         const found = await bridge.searchTracks(artist);
-        if (Array.isArray(found)) {
-          for (const item of found) {
-            if (canAddTrack(item)) {
-              commitTrack(item, tr('rec_reason_hist'));
-              if (results.length >= 8) break;
-            }
-          }
+        if (Array.isArray(found) && found.length) {
+          searchGroups.push({ tracks: found, reason: tr('rec_reason_hist') });
         }
       } catch (_) {}
+    }
+    if (searchGroups.length > candidateGroups.length) {
+      results = U.rankWaveCandidates ? U.rankWaveCandidates(searchGroups, rankOpts) : results;
     }
   }
 
@@ -117,18 +116,18 @@ async function fetchSmartRecommendations(forceRefresh = false) {
   if (results.length === 0 && history.length === 0 && favs.length === 0 && !currentTrack) {
     try {
       const starter = await bridge.searchTracks('chillhop lofi instrumental');
-      if (Array.isArray(starter)) {
-        for (const item of starter) {
-          if (canAddTrack(item)) {
-            commitTrack(item, tr('rec_reason_default'));
-            if (results.length >= 6) break;
-          }
-        }
+      if (Array.isArray(starter) && U.rankWaveCandidates) {
+        results = U.rankWaveCandidates([{ tracks: starter, reason: tr('rec_reason_default') }], {
+          ...rankOpts,
+          maxResults: 6
+        });
       }
     } catch (_) {}
   }
 
-  window._smartRecommendations = results;
+  if (context === 'wave') {
+    window._smartRecommendations = results;
+  }
   return results;
 }
 
@@ -137,15 +136,21 @@ async function maybeAutoQueueRecommended() {
   if (uiSettings.smartQueueEnabled === false) return;
   autoQueueInProgress = true;
   try {
-    const recs = await fetchSmartRecommendations(true);
+    const recs = await fetchSmartRecommendations(true, { context: 'autoplay', mode: 'all' });
     if (!recs || !recs.length) return;
     const toAdd = recs.slice(0, 3);
+    let added = 0;
     for (const t of toAdd) {
-      if (!queue.some((q) => q.id === t.id)) queue.push(t);
+      if (!queue.some((q) => q.id === t.id)) {
+        queue.push(t);
+        added++;
+      }
     }
-    persistPlaybackQueue();
-    renderQueue();
-    showToast('✨ ' + tr('rec_title'), 'info');
+    if (added > 0) {
+      persistPlaybackQueue();
+      renderQueue();
+      showToast(tr('wave_auto_toast'), 'info');
+    }
   } catch (err) {
     console.warn('Auto-queue recommendation failed:', err);
   } finally {
@@ -155,7 +160,7 @@ async function maybeAutoQueueRecommended() {
 
 async function playRecommendedMix() {
   showToast('✨ ' + tr('rec_loading'), 'info');
-  const recs = await fetchSmartRecommendations(true);
+  const recs = await fetchSmartRecommendations(true, { context: 'wave', mode: window._waveMode || 'all', rotateSeeds: true });
   if (!recs || !recs.length) {
     showToast(tr('rec_empty'), 'info');
     return;
@@ -166,9 +171,10 @@ async function playRecommendedMix() {
   renderQueue();
 }
 
-async function renderHomeRecommendations() {
+async function renderHomeRecommendations(forceRefresh = false, rotateSeeds = false) {
   const container = $('#homeRecommendationsContainer');
   if (!container) return;
+  const activeMode = window._waveMode || 'all';
   container.innerHTML = `
     <div class="home-recommendations">
       <div class="rec-header">
@@ -177,9 +183,15 @@ async function renderHomeRecommendations() {
           <h3>${tr('rec_title')}</h3>
           <p class="muted">${tr('rec_desc')}</p>
         </div>
-        <button class="search-btn rec-play-all-btn" id="playRecMixBtn">
-          ${icon('play')} ${tr('rec_play_btn')}
-        </button>
+        <div class="rec-actions">
+          <button class="rec-refresh-btn" id="refreshRecMixBtn" title="${escHtml(tr('wave_refresh'))}" aria-label="${escHtml(tr('wave_refresh'))}">↻</button>
+          <button class="search-btn rec-play-all-btn" id="playRecMixBtn">
+            ${icon('play')} ${tr('rec_play_btn')}
+          </button>
+        </div>
+      </div>
+      <div class="rec-mode-chips" id="recModeChips">
+        ${WAVE_MODES.map((m) => `<button class="rec-mode-chip${activeMode === m ? ' active' : ''}" data-mode="${m}">${escHtml(tr('wave_mode_' + m))}</button>`).join('')}
       </div>
       <div class="rec-track-grid" id="recTrackGrid">
         <div class="rec-loading-shimmer">${tr('rec_loading')}</div>
@@ -188,11 +200,33 @@ async function renderHomeRecommendations() {
 
   const btn = $('#playRecMixBtn');
   if (btn) btn.onclick = () => playRecommendedMix();
+  const refreshBtn = $('#refreshRecMixBtn');
+  if (refreshBtn) {
+    refreshBtn.onclick = () => {
+      window._smartRecommendations = null;
+      renderHomeRecommendations(true, true);
+    };
+  }
+  const chipsWrap = $('#recModeChips');
+  if (chipsWrap) {
+    chipsWrap.onclick = (e) => {
+      const chip = e.target.closest('.rec-mode-chip');
+      if (!chip || chip.dataset.mode === window._waveMode) return;
+      window._waveMode = chip.dataset.mode;
+      try { localStorage.setItem('mintpy-wave-mode', window._waveMode); } catch (_) {}
+      window._smartRecommendations = null;
+      renderHomeRecommendations(true, false);
+    };
+  }
 
   try {
-    const recs = await fetchSmartRecommendations();
+    const recs = await fetchSmartRecommendations(forceRefresh, {
+      context: 'wave',
+      mode: activeMode,
+      rotateSeeds
+    });
     const grid = $('#recTrackGrid');
-    if (!grid) return;
+    if (!grid || !document.contains(grid)) return;
     if (!recs || !recs.length) {
       grid.innerHTML = `<div class="rec-loading-shimmer">${tr('rec_empty')}</div>`;
       return;
@@ -211,9 +245,14 @@ async function renderHomeRecommendations() {
             <span class="rec-card-artist" title="${escHtml(t.artist)}">${escHtml(t.artist)}</span>
             <span class="rec-card-reason">${escHtml(reason)}</span>
           </div>
-          <button class="rec-card-add-btn" title="${tr('act_play_next')}" data-action="add-next">
-            ${icon('playlist-add')}
-          </button>
+          <div class="rec-card-actions">
+            <button class="rec-card-add-btn" title="${escHtml(tr('act_play_next'))}" data-action="add-next">
+              ${icon('playlist-add')}
+            </button>
+            <button class="rec-card-dislike-btn" title="${escHtml(tr('wave_dislike'))}" data-action="dislike">
+              ${icon('close')}
+            </button>
+          </div>
         </div>`;
     }).join('');
 
@@ -222,6 +261,16 @@ async function renderHomeRecommendations() {
       const track = recs.find((r) => r.id === id);
       if (!track) return;
       card.onclick = (e) => {
+        if (e.target.closest('.rec-card-dislike-btn')) {
+          e.stopPropagation();
+          window.MintPyUtils?.recordTrackFeedback?.(track, 'dislike');
+          if (Array.isArray(window._smartRecommendations)) {
+            window._smartRecommendations = window._smartRecommendations.filter((r) => r.id !== id);
+          }
+          card.remove();
+          showToast(tr('wave_disliked_toast'), 'info');
+          return;
+        }
         if (e.target.closest('.rec-card-add-btn')) {
           e.stopPropagation();
           playNextTrack(track);
@@ -583,15 +632,55 @@ async function removeMissingLibraryTracks() {
 // ==================== FAVORITES & HISTORY ====================
 
 async function renderFavorites() {
+  const prevQ = String($('#favFilterInput')?.value || '');
   contentInner.innerHTML = `<h2 style="padding:20px;">${icon('heart')} ${tr('fav_title')}</h2><div class="track-list" id="favList"></div>`;
   const favs = await bridge.getFavorites();
+  contentInner.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 20px 0;gap:12px;flex-wrap:wrap;">
+      <h2>${icon('heart')} ${tr('fav_title')}</h2>
+      ${favs.length ? `<button class="search-btn" id="playAllFavBtn">${icon('play')} ${tr('pl_play_all_btn')}</button>` : ''}
+    </div>
+    ${favs.length ? `
+      <div class="library-toolbar" style="padding:12px 20px 0;">
+        <input type="search" class="search-input" id="favFilterInput" placeholder="${escHtml(tr('fav_filter_ph'))}" style="flex:1;min-width:180px;">
+      </div>
+    ` : ''}
+    <div class="track-list" id="favList"></div>`;
   const list = $('#favList');
   if (!favs.length) {
     list.innerHTML = `<div class="empty">${tr('fav_empty')}</div>`;
     return;
   }
   window._favTracks = favs;
-  renderTrackList(list, favs, 'favorite');
+  let currentFavShown = favs;
+  const playAllBtn = $('#playAllFavBtn');
+  if (playAllBtn) {
+    playAllBtn.onclick = () => {
+      if (currentFavShown.length) playTrack(currentFavShown[0], 0, currentFavShown);
+    };
+  }
+  const applyFavFilter = () => {
+    const q = String($('#favFilterInput')?.value || '').toLowerCase().trim();
+    const base = window._favTracks || favs;
+    const shown = q
+      ? base.filter((t) =>
+          String(t?.title || '').toLowerCase().includes(q) ||
+          String(t?.artist || '').toLowerCase().includes(q) ||
+          String(t?.album || '').toLowerCase().includes(q))
+      : base;
+    currentFavShown = shown;
+    if (!shown.length) {
+      list.innerHTML = `<div class="empty">${tr('lib_no_match')}</div>`;
+      return;
+    }
+    renderTrackList(list, shown, 'favorite');
+  };
+  const filterInp = $('#favFilterInput');
+  if (filterInp) {
+    if (prevQ) filterInp.value = prevQ;
+    filterInp.oninput = applyFavFilter;
+  }
+  applyFavFilter();
 }
 
 async function renderHistory() {
@@ -758,19 +847,19 @@ async function renderPlaylistDetail(plId) {
         <button class="search-btn" id="deletePlaylistBtn">${tr('pl_delete_btn')}</button>
       </div>
     </div>
-    ${allTracks.length > 4 ? `
+    ${allTracks.length ? `
       <div class="library-toolbar" style="padding:12px 20px 0;">
-        <input type="text" class="search-input" id="plFilterInput" placeholder="${escHtml(tr('pl_filter_ph'))}" style="flex:1;min-width:180px;">
+        <input type="search" class="search-input" id="plFilterInput" placeholder="${escHtml(tr('pl_filter_ph'))}" style="flex:1;min-width:180px;">
       </div>
     ` : ''}
     <div class="track-list" id="plDetailList"></div>`;
 
   const list = $('#plDetailList');
   $('#deletePlaylistBtn').onclick = () => deletePlaylist(plId);
+  let currentPlShown = allTracks;
   const playAllBtn = $('#playAllPlBtn');
   if (playAllBtn) playAllBtn.onclick = () => {
-    const curList = window._plTracks || allTracks;
-    if (curList.length) playTrack(curList[0], 0, curList);
+    if (currentPlShown.length) playTrack(currentPlShown[0], 0, currentPlShown);
   };
 
   const cacheAllBtn = $('#cacheAllPlBtn');
@@ -837,8 +926,11 @@ async function renderPlaylistDetail(plId) {
     const q = String($('#plFilterInput')?.value || '').toLowerCase().trim();
     const shown = q
       ? (window._plTracks || allTracks).filter((t) =>
-          String(t?.title || '').toLowerCase().includes(q) || String(t?.artist || '').toLowerCase().includes(q))
+          String(t?.title || '').toLowerCase().includes(q) ||
+          String(t?.artist || '').toLowerCase().includes(q) ||
+          String(t?.album || '').toLowerCase().includes(q))
       : (window._plTracks || allTracks);
+    currentPlShown = shown;
     if (!shown.length) {
       list.innerHTML = `<div class="empty">${tr('lib_no_match')}</div>`;
       return;
@@ -847,7 +939,7 @@ async function renderPlaylistDetail(plId) {
   };
   const filterInp = $('#plFilterInput');
   if (filterInp) filterInp.oninput = applyFilter;
-  renderTrackList(list, allTracks, 'playlist');
+  applyFilter();
 }
 
 async function deletePlaylist(plId) {

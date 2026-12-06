@@ -160,18 +160,67 @@
       return combined;
     }
 
-    async function getRelatedTracks(rawVideoId) {
+    async function getRelatedTracks(rawVideoId, mode = 'all') {
       const vid = String(rawVideoId || '').replace(/^yt:/, '').trim();
       if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return [];
-      try {
-        const data = await net.postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
-          context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'ru', gl: 'RU' } },
-          videoId: vid
-        });
-        return U.parseWatchNextRelated ? U.parseWatchNextRelated(data, 16, vid) : [];
-      } catch {
-        return [];
+
+      const ytmHeaders = {
+        'Origin': 'https://music.youtube.com',
+        'Referer': 'https://music.youtube.com/'
+      };
+      const ytmCtx = {
+        client: { clientName: 'WEB_REMIX', clientVersion: '1.20250317.01.00', hl: 'ru', gl: 'RU' }
+      };
+
+      const collected = [];
+      const seenIds = new Set();
+      const appendUnique = (items) => {
+        if (!Array.isArray(items)) return;
+        for (const item of items) {
+          if (!item || !item.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          collected.push(item);
+          if (collected.length >= 25) break;
+        }
+      };
+
+      const fetchYtmRadio = async (prefix, params = '') => {
+        try {
+          const payload = {
+            context: ytmCtx,
+            videoId: vid,
+            playlistId: prefix + vid,
+            isAudioOnly: true,
+            enablePersistentPlaylistPanel: true
+          };
+          if (params) payload.params = params;
+          const data = await net.postJson('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', payload, ytmHeaders);
+          const parsed = U.parseYouTubeMusicRadio ? U.parseYouTubeMusicRadio(data, 25, vid) : [];
+          appendUnique(parsed);
+        } catch {}
+      };
+
+      if (mode === 'chill') await fetchYtmRadio('RDAMVM', 'wAEB8gECGAQ=');
+      else if (mode === 'upbeat') await fetchYtmRadio('RDATmYv', '');
+      else if (mode === 'discover') await fetchYtmRadio('RDATpXv', '');
+      else if (mode === 'familiar') await fetchYtmRadio('RDATiXv', '');
+      else await fetchYtmRadio('RDAMVM', '');
+
+      if (mode !== 'all' && collected.length < 6) {
+        await fetchYtmRadio('RDAMVM', '');
       }
+
+      if (collected.length < 4) {
+        try {
+          const data = await net.postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+            context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'ru', gl: 'RU' } },
+            videoId: vid
+          });
+          appendUnique(U.parseWatchNextRelated ? U.parseWatchNextRelated(data, 16, vid) : []);
+        } catch {}
+      }
+
+      return collected;
     }
 
     async function pickRawStreamCandidate(json, userAgent) {

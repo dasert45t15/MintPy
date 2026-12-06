@@ -723,6 +723,11 @@ async function checkAndPreloadNextTrack() {
   if (!isPlaying || !audio.duration || !Number.isFinite(audio.duration) || currentIndex < 0) return;
   const remaining = audio.duration - audio.currentTime;
 
+  if (currentTrack && trackReportedFinishId !== currentTrack.id && audio.duration >= 35 && (audio.currentTime / audio.duration) >= 0.7) {
+    trackReportedFinishId = currentTrack.id;
+    window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'finish');
+  }
+
   if (repeatMode === 'off' && currentIndex + 1 >= queue.length && remaining <= 25) {
     await maybeAutoQueueRecommended();
   }
@@ -887,7 +892,13 @@ function recordTrackPlay(track) {
   bridge.recordHistory(track).catch((error) => console.error('History save failed:', error));
 }
 
+let trackReportedFinishId = '';
+
 async function playTrack(track, index, newQueue = null) {
+  if (currentTrack && track && currentTrack.id !== track.id && audio && Number.isFinite(audio.duration) && audio.duration >= 35 && audio.currentTime >= 1.5 && audio.currentTime < 15) {
+    window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'skip');
+  }
+  trackReportedFinishId = '';
   cancelCrossfade();
   crossfadeAttemptTrackId = null;
   if (newQueue) queue = [...newQueue];
@@ -1098,6 +1109,10 @@ function toggleShuffle() {
 }
 
 function handleTrackEnded() {
+  if (currentTrack && trackReportedFinishId !== currentTrack.id && audio && Number.isFinite(audio.duration) && audio.duration >= 20) {
+    trackReportedFinishId = currentTrack.id;
+    window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'finish');
+  }
   if (!queue.length) {
     isPlaying = false;
     updateUI();

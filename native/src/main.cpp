@@ -834,9 +834,10 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
     }
     if (op == "get-related-tracks") {
       std::string vid = args.value("videoId", "");
-      spawn_worker([id, vid]() {
+      std::string mode = args.value("mode", "all");
+      spawn_worker([id, vid, mode]() {
         try {
-          auto tracks = mintpy::HttpClient::youtube_related(vid, 16);
+          auto tracks = mintpy::HttpClient::youtube_related(vid, 25, mode);
           post_json_to_js({{"id", id}, {"ok", true}, {"result", tracks}});
         } catch (const std::exception& e) {
           post_json_to_js({{"id", id}, {"ok", false}, {"error", e.what()}});

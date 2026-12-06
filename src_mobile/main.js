@@ -405,6 +405,104 @@
     }
   }
 
+  let mobileWaveMode = (typeof localStorage !== 'undefined' && localStorage.getItem('mintpy-wave-mode')) || 'all';
+  let mobileRecentWaveSeeds = [];
+  let mobileWaveTracks = null;
+  let mobileTrackFinishReportedId = '';
+  const MOBILE_WAVE_MODES = [
+    { id: 'all', label: 'Моя волна' },
+    { id: 'discover', label: 'Открытия' },
+    { id: 'familiar', label: 'Знакомое' },
+    { id: 'chill', label: 'Спокойное' },
+    { id: 'upbeat', label: 'Бодрость' }
+  ];
+
+  async function fetchMobileWave(forceRefresh = false, opts = {}) {
+    const U = window.MintPyUtils || {};
+    const context = opts.context || 'wave';
+    const mode = opts.mode || mobileWaveMode || 'all';
+    const rotateSeeds = Boolean(opts.rotateSeeds);
+
+    if (context === 'wave' && !forceRefresh && Array.isArray(mobileWaveTracks) && mobileWaveTracks.length > 0) {
+      return mobileWaveTracks;
+    }
+
+    const [historyList, favoritesList] = await Promise.all([
+      bridge.getHistory ? bridge.getHistory().catch(() => []) : Promise.resolve([]),
+      bridge.getFavorites ? bridge.getFavorites().catch(() => []) : Promise.resolve([])
+    ]);
+
+    const tasteProfile = U.loadTasteProfile ? U.loadTasteProfile() : { artists: {}, dislikedIds: [], dislikedSigs: [] };
+    const seeds = U.pickWaveSeeds
+      ? U.pickWaveSeeds({
+          currentTrack,
+          favorites: favoritesList,
+          history: historyList,
+          mode,
+          context,
+          tasteProfile,
+          recentSeedIds: rotateSeeds ? mobileRecentWaveSeeds : [],
+          maxSeeds: context === 'autoplay' ? 1 : 3
+        })
+      : [];
+
+    if (context === 'wave' && seeds.length > 0) {
+      mobileRecentWaveSeeds = [...mobileRecentWaveSeeds, ...seeds.map((s) => s.vid)].slice(-9);
+    }
+
+    const reasonTextMap = {
+      rec_reason_current: 'Похоже на текущий',
+      rec_reason_fav: 'Из избранного',
+      rec_reason_hist: 'По истории'
+    };
+
+    const candidateGroups = [];
+    if (seeds.length > 0 && typeof bridge.getRelatedTracks === 'function') {
+      const lists = await Promise.all(
+        seeds.map((s) => bridge.getRelatedTracks(s.vid, mode).catch(() => []))
+      );
+      lists.forEach((tracks, i) => {
+        candidateGroups.push({
+          tracks: Array.isArray(tracks) ? tracks : [],
+          reason: reasonTextMap[seeds[i]?.reasonKey] || 'YouTube Music'
+        });
+      });
+    }
+
+    const rankOpts = {
+      mode,
+      context,
+      queue,
+      currentTrack,
+      history: historyList,
+      favorites: favoritesList,
+      tasteProfile,
+      maxResults: context === 'autoplay' ? 3 : 6,
+      maxPerArtist: context === 'autoplay' ? 1 : 2
+    };
+
+    let results = U.rankWaveCandidates ? U.rankWaveCandidates(candidateGroups, rankOpts) : [];
+
+    if (results.length === 0 && bridge.searchTracks) {
+      const seedArtist = String(currentTrack?.artist || favoritesList?.[0]?.artist || historyList?.[0]?.artist || '')
+        .split(',')[0]
+        .trim();
+      if (seedArtist) {
+        try {
+          const searched = await bridge.searchTracks(seedArtist);
+          if (Array.isArray(searched) && U.rankWaveCandidates) {
+            results = U.rankWaveCandidates([{ tracks: searched, reason: 'По артисту' }], rankOpts);
+          }
+        } catch {}
+      }
+    }
+
+    if (context === 'wave') {
+      mobileWaveTracks = results;
+    }
+    return results;
+  }
+
   async function maybeAutoQueueRecommended(remaining) {
     if (isAutoQueueing || !currentTrack) return;
     if (currentIndex + 1 < queue.length) return;
@@ -417,55 +515,21 @@
     lastAutoQueuedTrackKey = currentKey;
 
     try {
-      const [historyList, favoritesList] = await Promise.all([
-        bridge.getHistory ? bridge.getHistory().catch(() => []) : Promise.resolve([]),
-        bridge.getFavorites ? bridge.getFavorites().catch(() => []) : Promise.resolve([])
-      ]);
-
-      const extractVid = (t) => {
-        const raw = String(t?.id || '');
-        if (!raw.startsWith('yt:') || raw.startsWith('yt:ytsearch:')) return '';
-        const v = raw.slice(3).trim();
-        return /^[A-Za-z0-9_-]{11}$/.test(v) ? v : '';
-      };
-
+      const recs = await fetchMobileWave(true, { context: 'autoplay', mode: 'all' });
       const existingKeys = new Set(queue.map(getTrackKey));
       const additions = [];
-      const tryCollect = (items) => {
-        if (!Array.isArray(items)) return;
-        for (const item of items) {
-          const key = getTrackKey(item);
-          if (!key || existingKeys.has(key)) continue;
-          if (window.MintPyUtils?.isLikelyMusicTrack && !window.MintPyUtils.isLikelyMusicTrack(item)) continue;
-          existingKeys.add(key);
-          additions.push(item);
-          if (additions.length >= 3) break;
-        }
-      };
-
-      const seedVid = extractVid(currentTrack)
-        || (favoritesList || []).map(extractVid).find(Boolean)
-        || (historyList || []).map(extractVid).find(Boolean)
-        || '';
-
-      if (seedVid && typeof bridge.getRelatedTracks === 'function') {
-        const related = await bridge.getRelatedTracks(seedVid).catch(() => []);
-        tryCollect(related);
-      }
-
-      if (additions.length === 0 && bridge.searchTracks) {
-        const seedArtist = String(currentTrack.artist || (favoritesList?.[0]?.artist) || '').split(',')[0].trim();
-        if (seedArtist) {
-          const results = await bridge.searchTracks(seedArtist);
-          tryCollect(results);
-        }
+      for (const item of (recs || [])) {
+        const key = getTrackKey(item);
+        if (!key || existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        additions.push(item);
       }
 
       if (additions.length > 0) {
         queue.push(...additions);
         bridge.savePlaybackState({ queue, currentIndex });
         if (typeof updateGlobalUI === 'function') updateGlobalUI();
-        showToast('✨ Добавили похожие треки в очередь', 'info');
+        showToast('✨ Волна подобрала продолжение', 'info');
       }
     } catch (e) {
       console.warn('Auto-queue failed:', e);
@@ -478,6 +542,10 @@
     const paused = usingNativeAudio ? nativePaused : (!audio || audio.paused);
     const dur = usingNativeAudio ? (nativeDuration || currentTrack?.duration || 0) : (audio ? audio.duration : 0);
     const cur = usingNativeAudio ? nativeCurrentTime : (audio ? audio.currentTime : 0);
+    if (dur && isFinite(dur) && !paused && currentTrack && mobileTrackFinishReportedId !== currentTrack.id && dur >= 35 && (cur / dur) >= 0.7) {
+      mobileTrackFinishReportedId = currentTrack.id;
+      window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'finish');
+    }
     if (!dur || !isFinite(dur) || paused || isCrossfading) return;
     const remaining = dur - cur;
     if (remaining > 25 || remaining <= 0) return;
@@ -734,6 +802,12 @@
     cancelCrossfade();
     audio.volume = 1.0;
     if (!track) return;
+    const prevDur = usingNativeAudio ? (nativeDuration || currentTrack?.duration || 0) : (audio?.duration || 0);
+    const prevPos = usingNativeAudio ? (nativeCurrentTime || 0) : (audio?.currentTime || 0);
+    if (currentTrack && track.id !== currentTrack.id && prevDur >= 35 && prevPos >= 1.5 && prevPos < 15) {
+      window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'skip');
+    }
+    mobileTrackFinishReportedId = '';
     const sessionId = ++playSessionId;
     if (skipTimer) {
       clearTimeout(skipTimer);
@@ -851,6 +925,11 @@
   }
 
   function handleMobileTrackEnded() {
+    const dur = usingNativeAudio ? (nativeDuration || currentTrack?.duration || 0) : (audio ? audio.duration : 0);
+    if (currentTrack && mobileTrackFinishReportedId !== currentTrack.id && dur >= 20) {
+      mobileTrackFinishReportedId = currentTrack.id;
+      window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'finish');
+    }
     if (!queue.length) return;
     if (repeatMode === 'one') {
       playTrack(currentTrack, currentIndex);
@@ -865,8 +944,17 @@
       playTrack(queue[currentIndex + 1], currentIndex + 1);
       return;
     }
-    isPlaying = false;
-    updateGlobalUI();
+    maybeAutoQueueRecommended(0).then(() => {
+      if (currentIndex + 1 < queue.length) {
+        playTrack(queue[currentIndex + 1], currentIndex + 1);
+      } else {
+        isPlaying = false;
+        updateGlobalUI();
+      }
+    }).catch(() => {
+      isPlaying = false;
+      updateGlobalUI();
+    });
   }
 
   function nextTrack() {
@@ -1177,6 +1265,27 @@
             ${icon('lyrics')} <span>Текст</span>
           </button>
         </div>
+
+        <section class="mobile-wave-section" id="mobileWaveSection">
+          <div class="mobile-wave-head">
+            <div>
+              <div class="mobile-wave-badge">✨ МОЯ ВОЛНА</div>
+              <div class="mobile-wave-sub">YouTube Music Radio под твой вкус</div>
+            </div>
+            <div class="mobile-wave-head-actions">
+              <button class="chip-btn" id="homeWaveRefreshBtn" title="Обновить волну">↻</button>
+              <button class="search-go-btn" id="homeWavePlayBtn" style="height:30px;padding:0 12px;font-size:12px;">
+                ${icon('play')} Волна
+              </button>
+            </div>
+          </div>
+          <div class="mobile-wave-chips" id="homeWaveChips">
+            ${MOBILE_WAVE_MODES.map((m) => `<button class="chip-btn${mobileWaveMode === m.id ? ' active' : ''}" data-mode="${m.id}">${esc(m.label)}</button>`).join('')}
+          </div>
+          <div class="mobile-wave-list" id="homeWaveList">
+            <div class="mobile-wave-loading">Подбираем треки в волну...</div>
+          </div>
+        </section>
       </div>
     `;
 
@@ -1314,6 +1423,84 @@
     window.ontouchcancel = () => { seekDragging = false; seekBar.classList.remove('seeking'); };
 
     updateTimelineUI();
+
+    const loadAndPaintHomeWave = async (force = false, rotate = false) => {
+      const listEl = $('#homeWaveList');
+      if (!listEl) return;
+      if (force) listEl.innerHTML = '<div class="mobile-wave-loading">Обновляем волну...</div>';
+      const recs = await fetchMobileWave(force, { context: 'wave', mode: mobileWaveMode, rotateSeeds: rotate });
+      if (!document.contains(listEl)) return;
+      if (!recs || !recs.length) {
+        listEl.innerHTML = '<div class="mobile-wave-loading">Включите или лайкните пару треков, чтобы волна настроилась</div>';
+        return;
+      }
+      listEl.innerHTML = recs.map((t, i) => `
+        <div class="mobile-wave-item" data-idx="${i}">
+          <img class="mobile-wave-art" src="${safeArtwork(t.artwork)}" alt="" loading="lazy">
+          <div class="mobile-wave-meta">
+            <div class="mobile-wave-ttl">${esc(t.title)}</div>
+            <div class="mobile-wave-arttxt">${esc(t.artist)}${t._matchReason ? ' · ' + esc(t._matchReason) : ''}</div>
+          </div>
+          <button class="mobile-wave-dislike" data-idx="${i}" title="Не предлагать">&times;</button>
+        </div>
+      `).join('');
+
+      listEl.onclick = (e) => {
+        const disBtn = e.target.closest('.mobile-wave-dislike');
+        if (disBtn) {
+          e.stopPropagation();
+          const idx = parseInt(disBtn.dataset.idx, 10);
+          const t = recs[idx];
+          if (!t) return;
+          window.MintPyUtils?.recordTrackFeedback?.(t, 'dislike');
+          if (Array.isArray(mobileWaveTracks)) {
+            mobileWaveTracks = mobileWaveTracks.filter((x) => x.id !== t.id);
+          }
+          disBtn.closest('.mobile-wave-item')?.remove();
+          showToast('Убрали из волны и учли в подборе', 'info');
+          return;
+        }
+        const row = e.target.closest('.mobile-wave-item');
+        if (!row) return;
+        const idx = parseInt(row.dataset.idx, 10);
+        const picked = recs[idx];
+        if (!picked) return;
+        playTrack(picked, 0, [picked, ...recs.filter((x) => x.id !== picked.id)]);
+      };
+    };
+
+    const waveRefreshBtn = $('#homeWaveRefreshBtn');
+    if (waveRefreshBtn) {
+      waveRefreshBtn.onclick = () => {
+        mobileWaveTracks = null;
+        loadAndPaintHomeWave(true, true);
+      };
+    }
+    const wavePlayBtn = $('#homeWavePlayBtn');
+    if (wavePlayBtn) {
+      wavePlayBtn.onclick = async () => {
+        showToast('✨ Запускаем Мою волну...', 'info');
+        const recs = await fetchMobileWave(true, { context: 'wave', mode: mobileWaveMode, rotateSeeds: true });
+        if (recs && recs.length) {
+          playTrack(recs[0], 0, recs);
+        } else {
+          showToast('Сначала выберите или лайкните трек', 'info');
+        }
+      };
+    }
+    const waveChips = $('#homeWaveChips');
+    if (waveChips) {
+      waveChips.onclick = (e) => {
+        const btn = e.target.closest('.chip-btn');
+        if (!btn || btn.dataset.mode === mobileWaveMode) return;
+        mobileWaveMode = btn.dataset.mode;
+        try { localStorage.setItem('mintpy-wave-mode', mobileWaveMode); } catch (_) {}
+        waveChips.querySelectorAll('.chip-btn').forEach((c) => c.classList.toggle('active', c === btn));
+        mobileWaveTracks = null;
+        loadAndPaintHomeWave(true, false);
+      };
+    }
+    loadAndPaintHomeWave(false, false);
   }
 
   function openQueueSheet() {
@@ -1622,6 +1809,10 @@
             ` : ''}
           </div>
 
+          ${count ? `
+            <input type="search" id="favFilterInput" class="search-input" placeholder="${currentTab === 'favorites' ? 'Поиск в избранном...' : (currentTab === 'offline' ? 'Поиск в офлайн-треках...' : 'Поиск по истории...')}" style="width:100%;height:38px;margin-bottom:10px;font-size:13px;">
+          ` : ''}
+
           <div class="track-list" id="favListResults">
             ${count ? '' : `<div class="empty-state"><h3>Список пуст</h3><p>${currentTab === 'offline' ? 'Нажмите кнопку скачивания у любого трека или «Сканировать телефон», чтобы слушать без интернета' : 'Треки появятся здесь'}</p></div>`}
           </div>
@@ -1663,7 +1854,26 @@
       }
 
       const listEl = $('#favListResults');
-      if (count) renderTrackRows(listEl, activeTracks);
+      if (count) {
+        renderTrackRows(listEl, activeTracks);
+        const favFilterInp = $('#favFilterInput');
+        if (favFilterInp) {
+          favFilterInp.oninput = () => {
+            const q = favFilterInp.value.toLowerCase().trim();
+            const shown = q
+              ? activeTracks.filter((t) =>
+                  String(t?.title || '').toLowerCase().includes(q) ||
+                  String(t?.artist || '').toLowerCase().includes(q) ||
+                  String(t?.album || '').toLowerCase().includes(q))
+              : activeTracks;
+            if (shown.length) {
+              renderTrackRows(listEl, shown);
+            } else {
+              listEl.innerHTML = '<div class="empty-state"><h3>Ничего не найдено</h3><p>Попробуйте другой запрос</p></div>';
+            }
+          };
+        }
+      }
     }
 
     renderTab(true);
@@ -1913,7 +2123,7 @@
             ${dupCount > 0 ? `<button class="chip-btn" id="plDedupeBtn">Убрать дубли (${dupCount})</button>` : ''}
           </div>
         ` : ''}
-        ${tracks.length > 4 ? `
+        ${tracks.length ? `
           <input type="search" id="plFilterInput" class="search-input" placeholder="Поиск внутри плейлиста..." style="width:100%;height:38px;margin-bottom:10px;font-size:13px;">
         ` : ''}
         <div class="track-list" id="plDetailTracks">
@@ -2018,7 +2228,7 @@
       if (filterInp) {
         filterInp.oninput = () => {
           const q = filterInp.value.toLowerCase().trim();
-          paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q)) : tracks);
+          paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q) || String(t.album || '').toLowerCase().includes(q)) : tracks);
         };
       }
 
@@ -2033,7 +2243,7 @@
             tracks = tracks.filter((x) => x.id !== track.id);
             playlist.tracks = tracks;
             const q = String($('#plFilterInput')?.value || '').toLowerCase().trim();
-            paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q)) : tracks);
+            paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q) || String(t.album || '').toLowerCase().includes(q)) : tracks);
             if (!tracks.length) {
               listEl.innerHTML = '<div class="empty-state"><h3>Плейлист пуст</h3><p>Добавьте треки через поиск или с главного экрана</p></div>';
               const pb = $('#plPlayAllBtn');

@@ -136,9 +136,13 @@ function renderTrackList(container, tracks, source) {
           }
         });
         if (!tracks.length) {
-          container.innerHTML = `<div class="empty">${tr('pl_detail_empty')}</div>`;
-          const playAllBtn = $('#playAllPlBtn');
-          if (playAllBtn) playAllBtn.remove();
+          const hasMaster = Array.isArray(window._plTracks) && window._plTracks.length > 0;
+          container.innerHTML = `<div class="empty">${hasMaster ? tr('lib_no_match') : tr('pl_detail_empty')}</div>`;
+          if (!hasMaster) {
+            const playAllBtn = $('#playAllPlBtn');
+            if (playAllBtn) playAllBtn.remove();
+            $('#plFilterInput')?.closest('.library-toolbar')?.remove();
+          }
         }
       }, 180);
       return;
@@ -162,10 +166,28 @@ function renderTrackList(container, tracks, source) {
         btn.classList.remove('faved');
         btn.innerHTML = icon('heart-o');
         if (source === 'favorite') {
+          tracks.splice(idx, 1);
           row.classList.add('row-removing');
           setTimeout(async () => {
             row.remove();
+            container.querySelectorAll('.track-row').forEach((r, i) => {
+              r.dataset.index = i;
+              const numEl = r.querySelector('.num');
+              if (numEl) {
+                numEl.dataset.num = String(i + 1);
+                if (!r.classList.contains('playing-row')) numEl.textContent = String(i + 1);
+              }
+            });
             window._favTracks = await bridge.getFavorites();
+            if (!tracks.length) {
+              const hasMaster = Array.isArray(window._favTracks) && window._favTracks.length > 0;
+              container.innerHTML = `<div class="empty">${hasMaster ? tr('lib_no_match') : tr('fav_empty')}</div>`;
+              if (!hasMaster) {
+                const playAllBtn = $('#playAllFavBtn');
+                if (playAllBtn) playAllBtn.remove();
+                $('#favFilterInput')?.closest('.library-toolbar')?.remove();
+              }
+            }
           }, 180);
         }
       }
@@ -222,7 +244,6 @@ function renderTrackList(container, tracks, source) {
     else if (source === 'local') playLocalTrack(tracks[idx], idx, tracks);
     else if (source === 'favorite') playTrack(tracks[idx], idx, tracks);
     else if (source === 'playlist' || source === 'history') {
-      if (source === 'playlist') window._plTracks = tracks;
       playTrack(tracks[idx], idx, tracks);
     }
   };

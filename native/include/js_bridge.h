@@ -70,7 +70,7 @@ inline const wchar_t* kInjectedBridgeJs = LR"JS(
     isCppNative: true,
     win: (action) => window.chrome.webview.postMessage({ op: 'win-control', args: { action } }),
     searchTracks: (q) => invoke('search-tracks', { q }),
-    getRelatedTracks: (videoId) => invoke('get-related-tracks', { videoId }),
+    getRelatedTracks: (videoId, mode) => invoke('get-related-tracks', { videoId, mode: mode || 'all' }),
     pickFolder: () => invoke('pick-folder'),
     scanFolder: (folderPath) => invoke('scan-folder', { folderPath }),
     onScanProgress: (cb) => onEvent('scan-progress', cb),
