@@ -7,13 +7,42 @@
 
   const U = window.MintPyUtils || {};
   const STREAM_CACHE_TTL_MS = 25 * 60 * 1000;
+  const VISITOR_CACHE_TTL_MS = 30 * 60 * 1000;
   const streamUrlCache = new Map();
   const streamInFlight = new Map();
+  let cachedVisitorData = '';
+  let visitorDataTs = 0;
+  let visitorDataInFlight = null;
 
   const PLAYER_CLIENTS = [
     {
-      name: 'ANDROID_VR 1.60.19',
+      name: 'VISIONOS 1.02',
       fastSkipProbe: true,
+      needsVisitorData: true,
+      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+        'X-Youtube-Client-Name': '101',
+        'X-Youtube-Client-Version': '1.02',
+        'Origin': 'https://www.youtube.com'
+      },
+      client: {
+        clientName: 'VISIONOS',
+        clientVersion: '1.02',
+        deviceMake: 'Apple',
+        deviceModel: 'RealityDevice17,1',
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+        osName: 'visionOS',
+        osVersion: '26.5.23O471',
+        hl: 'en',
+        timeZone: 'UTC',
+        utcOffsetMinutes: 0
+      }
+    },
+    {
+      name: 'ANDROID_VR 1.60.19',
+      needsVisitorData: true,
       endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
       headers: {
         'Content-Type': 'application/json',
@@ -79,16 +108,47 @@
   ];
 
   function createYouTubeResolver(net) {
+    async function getVisitorData(forceRefresh = false) {
+      if (!forceRefresh && cachedVisitorData && (Date.now() - visitorDataTs) < VISITOR_CACHE_TTL_MS) {
+        return cachedVisitorData;
+      }
+      if (!forceRefresh && visitorDataInFlight) {
+        return visitorDataInFlight;
+      }
+      const p = (async () => {
+        try {
+          const res = await net.postJson('https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
+            context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'en', gl: 'US' } }
+          });
+          const vd = res?.responseContext?.visitorData || '';
+          if (vd) {
+            cachedVisitorData = vd;
+            visitorDataTs = Date.now();
+          }
+          return vd || cachedVisitorData || '';
+        } catch {
+          return cachedVisitorData || '';
+        } finally {
+          visitorDataInFlight = null;
+        }
+      })();
+      visitorDataInFlight = p;
+      return p;
+    }
+
     async function lookupDirectVideo(vid) {
       if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return null;
       const cfg = PLAYER_CLIENTS[0];
       try {
+        const vdStr = cfg.needsVisitorData ? await getVisitorData(false) : '';
+        const clientObj = vdStr ? { ...cfg.client, visitorData: vdStr } : { ...cfg.client };
+        const hdrs = vdStr ? { ...cfg.headers, 'X-Goog-Visitor-Id': vdStr } : cfg.headers;
         const json = await net.postJson(cfg.endpoint, {
-          context: { client: cfg.client },
+          context: { client: clientObj },
           videoId: vid,
           contentCheckOk: true,
           racyCheckOk: true
-        }, cfg.headers);
+        }, hdrs);
         const vd = json?.videoDetails;
         if (!vd || !vd.title) return null;
         const thumbs = vd.thumbnail?.thumbnails || [];
@@ -329,17 +389,28 @@
       if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
 
       for (const cfg of PLAYER_CLIENTS) {
-        try {
-          const json = await net.postJson(cfg.endpoint, {
-            context: { client: cfg.client },
-            videoId,
-            contentCheckOk: true,
-            racyCheckOk: true
-          }, cfg.headers);
-          const skipProbe = !opts.forceProbe && cfg.fastSkipProbe === true;
-          const raw = await pickRawStreamCandidate(json, cfg.headers['User-Agent'], { skipProbe });
-          if (raw && raw.url) return { ...raw, videoId };
-        } catch {}
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const vdStr = cfg.needsVisitorData ? await getVisitorData(Boolean(opts.forceProbe) || attempt > 0) : '';
+            const clientObj = vdStr ? { ...cfg.client, visitorData: vdStr } : { ...cfg.client };
+            const hdrs = vdStr ? { ...cfg.headers, 'X-Goog-Visitor-Id': vdStr } : cfg.headers;
+            const json = await net.postJson(cfg.endpoint, {
+              context: { client: clientObj },
+              videoId,
+              contentCheckOk: true,
+              racyCheckOk: true
+            }, hdrs);
+            if (attempt === 0 && cfg.needsVisitorData && json?.playabilityStatus?.status === 'LOGIN_REQUIRED' && !opts.forceProbe) {
+              continue;
+            }
+            const skipProbe = !opts.forceProbe && cfg.fastSkipProbe === true;
+            const raw = await pickRawStreamCandidate(json, cfg.headers['User-Agent'], { skipProbe });
+            if (raw && raw.url) return { ...raw, videoId };
+            break;
+          } catch {
+            break;
+          }
+        }
       }
       return null;
     }

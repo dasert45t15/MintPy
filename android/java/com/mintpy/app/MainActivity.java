@@ -239,10 +239,10 @@ public class MainActivity extends Activity {
                     ? userAgent
                     : "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
                 conn.setRequestProperty("User-Agent", ua);
-                conn.setRequestProperty("Range", "bytes=0-1");
+                conn.setRequestProperty("Range", "bytes=0-");
                 conn.setRequestProperty("Accept-Encoding", "identity");
-                conn.setConnectTimeout(2500);
-                conn.setReadTimeout(2500);
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(4500);
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String location = conn.getHeaderField("Location");
@@ -425,7 +425,8 @@ public class MainActivity extends Activity {
                         conn.setReadTimeout(30000);
                         conn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty())
                             ? userAgent
-                            : "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L) gzip");
+                            : "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15");
+                        conn.setRequestProperty("Range", "bytes=0-");
                         conn.setRequestProperty("Accept-Encoding", "identity");
                         int code = conn.getResponseCode();
                         if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {

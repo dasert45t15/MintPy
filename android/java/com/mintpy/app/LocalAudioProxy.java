@@ -290,6 +290,8 @@ public class LocalAudioProxy {
             }
 
             String currentUrl = entry.url;
+            boolean syntheticRange = (rangeHeader == null || rangeHeader.trim().isEmpty());
+            String upstreamRange = syntheticRange ? "bytes=0-" : rangeHeader.trim();
             int code = -1;
             for (int hop = 0; hop < 5; hop++) {
                 if (!isSafeExternalHttpUrl(currentUrl)) {
@@ -304,13 +306,11 @@ public class LocalAudioProxy {
                 conn.setReadTimeout(20000);
                 String ua = (entry.userAgent != null && !entry.userAgent.trim().isEmpty())
                     ? entry.userAgent
-                    : "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
+                    : "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
                 conn.setRequestProperty("User-Agent", ua);
                 conn.setRequestProperty("Accept", "*/*");
                 conn.setRequestProperty("Accept-Encoding", "identity");
-                if (rangeHeader != null && !rangeHeader.trim().isEmpty()) {
-                    conn.setRequestProperty("Range", rangeHeader);
-                }
+                conn.setRequestProperty("Range", upstreamRange);
 
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -329,10 +329,12 @@ public class LocalAudioProxy {
                 return;
             }
 
-            String reason = conn.getResponseMessage();
-            if (reason == null || reason.trim().isEmpty()) {
-                reason = (code == 206) ? "Partial Content" : "OK";
-            }
+            int outCode = (syntheticRange && code == 206) ? 200 : code;
+            String outReason = (outCode == 200)
+                ? "OK"
+                : ((conn.getResponseMessage() != null && !conn.getResponseMessage().trim().isEmpty())
+                    ? conn.getResponseMessage()
+                    : (outCode == 206 ? "Partial Content" : "OK"));
             String contentType = conn.getContentType();
             if (contentType == null || contentType.trim().isEmpty()) {
                 contentType = (entry.mimeType != null && !entry.mimeType.trim().isEmpty())
@@ -343,13 +345,13 @@ public class LocalAudioProxy {
             String contentRange = conn.getHeaderField("Content-Range");
 
             StringBuilder headers = new StringBuilder();
-            headers.append("HTTP/1.1 ").append(code).append(" ").append(reason).append("\r\n");
+            headers.append("HTTP/1.1 ").append(outCode).append(" ").append(outReason).append("\r\n");
             headers.append("Content-Type: ").append(contentType).append("\r\n");
             headers.append("Accept-Ranges: bytes\r\n");
             if (contentLength != null && !contentLength.trim().isEmpty()) {
                 headers.append("Content-Length: ").append(contentLength.trim()).append("\r\n");
             }
-            if (contentRange != null && !contentRange.trim().isEmpty()) {
+            if (!syntheticRange && contentRange != null && !contentRange.trim().isEmpty()) {
                 headers.append("Content-Range: ").append(contentRange.trim()).append("\r\n");
             }
             headers.append("Access-Control-Allow-Origin: *\r\n");
