@@ -102,14 +102,27 @@ public class LocalAudioProxy {
             String host = u.getHost();
             if (host == null || host.isEmpty()) return false;
             String low = host.toLowerCase(Locale.US);
-            if ("localhost".equals(low) || low.endsWith(".local") || low.startsWith("127.") ||
-                low.startsWith("10.") || low.startsWith("192.168.") || low.startsWith("169.254.") ||
-                low.startsWith("0.") || "[::1]".equals(low) || "::1".equals(low)) {
+            if (low.startsWith("[") && low.endsWith("]") && low.length() > 2) {
+                low = low.substring(1, low.length() - 1);
+            }
+            if ("localhost".equals(low) || low.endsWith(".local") || low.endsWith(".internal") ||
+                low.startsWith("127.") || low.startsWith("10.") || low.startsWith("192.168.") ||
+                low.startsWith("169.254.") || low.startsWith("0.") || "::1".equals(low)) {
                 return false;
             }
-            InetAddress addr = InetAddress.getByName(host);
-            return !addr.isLoopbackAddress() && !addr.isSiteLocalAddress()
-                && !addr.isLinkLocalAddress() && !addr.isAnyLocalAddress();
+            if (low.matches("^172\\.(1[6-9]|2\\d|3[0-1])\\..*")) {
+                return false;
+            }
+            boolean isIpLiteral = low.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$") || low.indexOf(':') >= 0;
+            InetAddress addr = InetAddress.getByName(low);
+            if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isAnyLocalAddress()) {
+                return false;
+            }
+            // Reject site-local private targets for literal IPs, while allowing fake-IP TUN DNS (10.x/198.18.x) for public domains
+            if (isIpLiteral && addr.isSiteLocalAddress()) {
+                return false;
+            }
+            return true;
         } catch (Exception e) {
             return false;
         }

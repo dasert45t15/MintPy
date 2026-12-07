@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -140,63 +141,85 @@ public class MainActivity extends Activity {
     }
 
     private String executeHttp(String method, String urlStr, String body, String headersJson) throws Exception {
-        if (!LocalAudioProxy.isSafeExternalHttpUrl(urlStr)) {
-            throw new SecurityException("Disallowed target URL");
-        }
+        String currentUrl = urlStr;
+        String currentMethod = method;
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod(method);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
-            conn.setRequestProperty("Accept-Encoding", "gzip");
-            if ("POST".equalsIgnoreCase(method)) {
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                conn.setRequestProperty("Accept", "application/json");
-            }
-            if (headersJson != null && !headersJson.isEmpty()) {
-                try {
-                    JSONObject headers = new JSONObject(headersJson);
-                    Iterator<String> keys = headers.keys();
-                    while (keys.hasNext()) {
-                        String k = keys.next();
-                        conn.setRequestProperty(k, headers.getString(k));
+            for (int hop = 0; hop < 4; hop++) {
+                if (!LocalAudioProxy.isSafeExternalHttpUrl(currentUrl)) {
+                    throw new SecurityException("Disallowed target URL");
+                }
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod(currentMethod);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+                if ("POST".equalsIgnoreCase(currentMethod)) {
+                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                    conn.setRequestProperty("Accept", "application/json");
+                }
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    try {
+                        JSONObject headers = new JSONObject(headersJson);
+                        Iterator<String> keys = headers.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            conn.setRequestProperty(k, headers.getString(k));
+                        }
+                    } catch (Exception ignored) {}
+                }
+                conn.setConnectTimeout(5500);
+                conn.setReadTimeout(8500);
+                if ("POST".equalsIgnoreCase(currentMethod) && body != null) {
+                    conn.setDoOutput(true);
+                    byte[] input = body.getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(input, 0, input.length);
                     }
-                } catch (Exception ignored) {}
-            }
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
-            if ("POST".equalsIgnoreCase(method) && body != null) {
-                conn.setDoOutput(true);
-                byte[] input = body.getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(input, 0, input.length);
                 }
-            }
 
-            int code = conn.getResponseCode();
-            InputStream rawIs = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
-            if (rawIs == null) return null;
-            String encoding = conn.getContentEncoding();
-            InputStream is = rawIs;
-            if (encoding != null && encoding.toLowerCase().contains("gzip")) {
-                try {
-                    is = new GZIPInputStream(rawIs);
-                } catch (Exception notGzip) {
-                    is = rawIs;
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IOException("HTTP " + code + " without Location");
+                    }
+                    currentUrl = new URL(url, location).toString();
+                    if (code != 307 && code != 308 && "POST".equalsIgnoreCase(currentMethod)) {
+                        currentMethod = "GET";
+                    }
+                    continue;
                 }
-            }
+                if (code < 200 || code >= 400) {
+                    throw new IOException("HTTP " + code);
+                }
 
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                StringBuilder sb = new StringBuilder();
-                char[] buf = new char[8192];
-                int n;
-                while ((n = reader.read(buf)) != -1) {
-                    sb.append(buf, 0, n);
+                InputStream rawIs = conn.getInputStream();
+                if (rawIs == null) return null;
+                String encoding = conn.getContentEncoding();
+                InputStream is = rawIs;
+                if (encoding != null && encoding.toLowerCase().contains("gzip")) {
+                    try {
+                        is = new GZIPInputStream(rawIs);
+                    } catch (Exception notGzip) {
+                        is = rawIs;
+                    }
                 }
-                return sb.toString();
+
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                    StringBuilder sb = new StringBuilder();
+                    char[] buf = new char[8192];
+                    int n;
+                    while ((n = reader.read(buf)) != -1) {
+                        sb.append(buf, 0, n);
+                    }
+                    return sb.toString();
+                }
             }
+            throw new IOException("Too many redirects");
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -216,10 +239,10 @@ public class MainActivity extends Activity {
                     ? userAgent
                     : "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
                 conn.setRequestProperty("User-Agent", ua);
-                conn.setRequestProperty("Range", "bytes=0-");
+                conn.setRequestProperty("Range", "bytes=0-1");
                 conn.setRequestProperty("Accept-Encoding", "identity");
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(2500);
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String location = conn.getHeaderField("Location");

@@ -281,7 +281,7 @@
     searchTracks: (query) => yt.searchTracks(query),
     getRelatedTracks: (videoId, mode) => yt.getRelatedTracks(videoId, mode || 'all'),
 
-    getTrackAudioUrl: async (track) => {
+    getTrackAudioUrl: async (track, opts) => {
       if (!track) return '';
       const safeKey = safeTrackKey(track.id);
       if (safeKey && window.AndroidNative && typeof window.AndroidNative.getOfflineTrackProxyUrl === 'function') {
@@ -300,7 +300,7 @@
           if (msUrl) return msUrl;
         } catch {}
       }
-      return yt.resolveStreamUrl(track, localBlobTracks);
+      return yt.resolveStreamUrl(track, localBlobTracks, opts);
     },
 
     prefetchTrack: (track) => {

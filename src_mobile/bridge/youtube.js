@@ -13,6 +13,7 @@
   const PLAYER_CLIENTS = [
     {
       name: 'ANDROID_VR 1.60.19',
+      fastSkipProbe: true,
       endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
       headers: {
         'Content-Type': 'application/json',
@@ -74,15 +75,47 @@
   ];
 
   const PIPED_INSTANCES = [
-    'https://pipedapi.kavin.rocks',
-    'https://pipedapi.adminforge.de'
+    'https://api.piped.private.coffee'
   ];
 
   function createYouTubeResolver(net) {
+    async function lookupDirectVideo(vid) {
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return null;
+      const cfg = PLAYER_CLIENTS[0];
+      try {
+        const json = await net.postJson(cfg.endpoint, {
+          context: { client: cfg.client },
+          videoId: vid,
+          contentCheckOk: true,
+          racyCheckOk: true
+        }, cfg.headers);
+        const vd = json?.videoDetails;
+        if (!vd || !vd.title) return null;
+        const thumbs = vd.thumbnail?.thumbnails || [];
+        return {
+          id: `yt:${vid}`,
+          title: vd.title,
+          artist: vd.author || 'YouTube Music',
+          artwork: thumbs.length ? thumbs[thumbs.length - 1].url : '../assets/mintpy-logo.png',
+          duration: parseInt(vd.lengthSeconds, 10) || 0,
+          source: 'youtube'
+        };
+      } catch {
+        return null;
+      }
+    }
+
     async function searchTracks(query) {
       if (!query || typeof query !== 'string') return [];
       const cleanQ = query.trim();
       if (!cleanQ) return [];
+
+      // 0. Direct YouTube / YouTube Music link support
+      const linkMatch = cleanQ.match(/(?:youtube\.com\/watch\?(?:.*&)?v=|music\.youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+      if (linkMatch) {
+        const direct = await lookupDirectVideo(linkMatch[1]);
+        if (direct) return [direct];
+      }
 
       // 1. Primary: Official YouTube Music Catalog (Songs + Music Videos — zero vlogs/shops!)
       const ytmHeaders = {
@@ -94,14 +127,18 @@
       };
       const combined = [];
       const seenIds = new Set();
+      let allNetworkFailed = true;
+      let ytmReachable = true;
 
       for (const filterParams of ['EgWKAQIIAWoKEAkQBRAKEAMQBA==', 'EgWKAQJQAWoKEAkQBRAKEAMQBA==']) {
+        if (!ytmReachable) break;
         try {
           const data = await net.postJson(
             'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
             { context: ytmCtx, query: cleanQ, params: filterParams },
             ytmHeaders
           );
+          allNetworkFailed = false;
           const parsed = U.parseYouTubeMusicSearch ? U.parseYouTubeMusicSearch(data, 25, cleanQ) : [];
           for (const tr of parsed) {
             if (!seenIds.has(tr.id)) {
@@ -110,7 +147,9 @@
             }
           }
           if (combined.length >= 12) return combined;
-        } catch {}
+        } catch {
+          ytmReachable = false;
+        }
       }
 
       // 2. Secondary: Filtered YouTube Search (strict music duration & spam filter)
@@ -119,6 +158,7 @@
           context: { client: { clientName: 'WEB', clientVersion: '2.20250317.00.00', hl: 'ru', gl: 'RU' } },
           query: cleanQ
         });
+        allNetworkFailed = false;
         const tracks = U.parseInnertubeSearch ? U.parseInnertubeSearch(data, 25, cleanQ) : [];
         for (const tr of tracks) {
           if (!seenIds.has(tr.id)) {
@@ -131,32 +171,38 @@
         console.warn('Filtered Innertube search fallback:', err.message || err);
       }
 
-      // 3. Fallback: Piped music_songs
+      // 3. Fallback: Live Piped mirror (music_songs -> videos)
       for (const base of PIPED_INSTANCES) {
-        try {
-          const raw = await net.getUrl(`${base}/search?q=${encodeURIComponent(cleanQ)}&filter=music_songs`);
-          if (!raw) continue;
-          const json = JSON.parse(raw);
-          const items = Array.isArray(json?.items) ? json.items : [];
-          const out = items
-            .filter((i) => i && i.url && i.url.includes('v='))
-            .slice(0, 25)
-            .map((i) => {
-              const m = String(i.url).match(/v=([a-zA-Z0-9_-]{11})/);
-              return m ? {
-                id: `yt:${m[1]}`,
-                title: i.title || 'YouTube Track',
-                artist: i.uploaderName || 'YouTube',
-                artwork: i.thumbnail || '../assets/mintpy-logo.png',
-                duration: Number(i.duration) || 0,
-                source: 'youtube'
-              } : null;
-            })
-            .filter((t) => t && (!U.isLikelyMusicTrack || U.isLikelyMusicTrack(t.title, t.artist, t.duration, cleanQ)));
-          if (out.length > 0) return out;
-        } catch {}
+        for (const filter of ['music_songs', 'videos']) {
+          try {
+            const raw = await net.getUrl(`${base}/search?q=${encodeURIComponent(cleanQ)}&filter=${filter}`);
+            if (!raw) continue;
+            const json = JSON.parse(raw);
+            allNetworkFailed = false;
+            const items = Array.isArray(json?.items) ? json.items : [];
+            const out = items
+              .filter((i) => i && i.url && i.url.includes('v='))
+              .slice(0, 25)
+              .map((i) => {
+                const m = String(i.url).match(/v=([a-zA-Z0-9_-]{11})/);
+                return m ? {
+                  id: `yt:${m[1]}`,
+                  title: i.title || 'YouTube Track',
+                  artist: i.uploaderName || 'YouTube',
+                  artwork: i.thumbnail || '../assets/mintpy-logo.png',
+                  duration: Number(i.duration) || 0,
+                  source: 'youtube'
+                } : null;
+              })
+              .filter((t) => t && (!U.isLikelyMusicTrack || U.isLikelyMusicTrack(t.title, t.artist, t.duration, cleanQ)));
+            if (out.length > 0) return out;
+          } catch {}
+        }
       }
 
+      if (combined.length === 0 && allNetworkFailed) {
+        throw new Error('Не удалось подключиться к YouTube Music — проверьте интернет или VPN');
+      }
       return combined;
     }
 
@@ -223,18 +269,29 @@
       return collected;
     }
 
-    async function pickRawStreamCandidate(json, userAgent) {
+    async function pickRawStreamCandidate(json, userAgent, opts = {}) {
       const sd = json && json.streamingData;
       if (!sd) return null;
 
       const adaptive = (sd.adaptiveFormats || [])
         .filter((f) => f && f.url && ((f.mimeType || '').startsWith('audio/') || (f.mimeType || '').includes('audio/mp4') || (f.mimeType || '').includes('audio/webm')))
         .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-      const bestAdaptive = adaptive.find((f) => (f.mimeType || '').includes('audio/mp4')) || adaptive[0] || null;
+      const itag140 = adaptive.find((f) => f.itag === 140);
+      const bestAdaptive = itag140 || adaptive.find((f) => (f.mimeType || '').includes('audio/mp4')) || adaptive[0] || null;
 
       const progFormats = (sd.formats || []).filter((f) => f && f.url && (f.mimeType || '').includes('video/mp4'));
       const itag18 = progFormats.find((f) => f.itag === 18);
       const progressiveCandidates = itag18 ? [itag18, ...progFormats.filter((f) => f !== itag18)] : progFormats;
+
+      if (opts.skipProbe) {
+        if (bestAdaptive) {
+          return { url: bestAdaptive.url, userAgent, mimeType: bestAdaptive.mimeType || 'audio/mp4' };
+        }
+        if (progressiveCandidates.length > 0) {
+          return { url: progressiveCandidates[0].url, userAgent, mimeType: progressiveCandidates[0].mimeType || 'video/mp4' };
+        }
+        return null;
+      }
 
       if (net.hasStreamProbe()) {
         if (bestAdaptive && await net.probeStream(bestAdaptive.url, userAgent)) {
@@ -257,7 +314,7 @@
       return null;
     }
 
-    async function resolveRawUpstream(track) {
+    async function resolveRawUpstream(track, opts = {}) {
       if (!track) return null;
       let videoId = String(track.id || '').replace(/^yt:/, '');
       if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
@@ -279,14 +336,15 @@
             contentCheckOk: true,
             racyCheckOk: true
           }, cfg.headers);
-          const raw = await pickRawStreamCandidate(json, cfg.headers['User-Agent']);
+          const skipProbe = !opts.forceProbe && cfg.fastSkipProbe === true;
+          const raw = await pickRawStreamCandidate(json, cfg.headers['User-Agent'], { skipProbe });
           if (raw && raw.url) return { ...raw, videoId };
         } catch {}
       }
       return null;
     }
 
-    async function resolveStreamUrl(track, localBlobTracks) {
+    async function resolveStreamUrl(track, localBlobTracks, opts = {}) {
       if (!track) return '';
       if (track.source === 'local') {
         if (track.directUrl) return track.directUrl;
@@ -295,16 +353,20 @@
       }
 
       const cacheKey = String(track.id || '');
-      const cached = streamUrlCache.get(cacheKey);
-      if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL_MS) {
-        return cached.url;
-      }
-      if (streamInFlight.has(cacheKey)) {
-        return streamInFlight.get(cacheKey);
+      if (!opts.forceProbe) {
+        const cached = streamUrlCache.get(cacheKey);
+        if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL_MS) {
+          return cached.url;
+        }
+        if (streamInFlight.has(cacheKey)) {
+          return streamInFlight.get(cacheKey);
+        }
+      } else {
+        streamUrlCache.delete(cacheKey);
       }
 
       const promise = (async () => {
-        const raw = await resolveRawUpstream(track);
+        const raw = await resolveRawUpstream(track, opts);
         if (raw && raw.url) {
           const proxied = net.wrapProxyStream(raw.url, raw.userAgent, raw.mimeType);
           const entry = { url: proxied, ts: Date.now() };
@@ -316,11 +378,11 @@
         return '';
       })();
 
-      streamInFlight.set(cacheKey, promise);
+      if (!opts.forceProbe) streamInFlight.set(cacheKey, promise);
       try {
         return await promise;
       } finally {
-        streamInFlight.delete(cacheKey);
+        if (!opts.forceProbe) streamInFlight.delete(cacheKey);
       }
     }
 

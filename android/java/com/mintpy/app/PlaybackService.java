@@ -69,6 +69,7 @@ public class PlaybackService extends Service {
     private boolean isPrepared = false;
     private boolean playWhenPrepared = false;
     private boolean isDucked = false;
+    private volatile boolean resumeOnFocusGain = false;
     private String currentStreamUrl = "";
 
     private AudioManager audioManager;
@@ -105,9 +106,16 @@ public class PlaybackService extends Service {
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
         if (mediaPlayer == null) return;
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            resumeOnFocusGain = false;
             isDucked = false;
             if (isPlaying || playWhenPrepared) {
+                pauseNativeInternal(true);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            isDucked = false;
+            if (isPlaying || playWhenPrepared) {
+                resumeOnFocusGain = true;
                 pauseNativeInternal(true);
             }
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
@@ -115,7 +123,12 @@ public class PlaybackService extends Service {
             applyEffectiveVolume();
         } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
             isDucked = false;
-            applyEffectiveVolume();
+            if (resumeOnFocusGain) {
+                resumeOnFocusGain = false;
+                resumeNativeInternal(true);
+            } else {
+                applyEffectiveVolume();
+            }
         }
     };
 
@@ -162,6 +175,7 @@ public class PlaybackService extends Service {
     public static void stopPlayerOnly() {
         PlaybackService svc = activeInstance;
         if (svc != null) {
+            svc.resumeOnFocusGain = false;
             svc.releasePlayer();
             svc.currentStreamUrl = "";
             svc.abandonAudioFocus();
@@ -211,6 +225,7 @@ public class PlaybackService extends Service {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                    resumeOnFocusGain = false;
                     if (mediaPlayer != null && (isPlaying || playWhenPrepared)) {
                         pauseNativeInternal(true);
                     } else if (isPlaying) {
@@ -243,7 +258,7 @@ public class PlaybackService extends Service {
             public void onPlay() { resumeNativeInternal(true); }
 
             @Override
-            public void onPause() { pauseNativeInternal(true); }
+            public void onPause() { resumeOnFocusGain = false; pauseNativeInternal(true); }
 
             @Override
             public void onSkipToNext() { notifyJsAction("next", 0L); }
@@ -256,6 +271,7 @@ public class PlaybackService extends Service {
 
             @Override
             public void onStop() {
+                resumeOnFocusGain = false;
                 releasePlayer();
                 currentStreamUrl = "";
                 abandonAudioFocus();
@@ -313,11 +329,16 @@ public class PlaybackService extends Service {
                 resumeNativeInternal(true);
                 break;
             case ACTION_PAUSE:
+                resumeOnFocusGain = false;
                 pauseNativeInternal(true);
                 break;
             case ACTION_PLAY_PAUSE:
-                if (isPlaying) pauseNativeInternal(true);
-                else resumeNativeInternal(true);
+                if (isPlaying) {
+                    resumeOnFocusGain = false;
+                    pauseNativeInternal(true);
+                } else {
+                    resumeNativeInternal(true);
+                }
                 break;
             case ACTION_SEEK:
                 seekNativeInternal(intent.getLongExtra("positionMs", 0L), true);
@@ -329,6 +350,7 @@ public class PlaybackService extends Service {
                 notifyJsAction("prev", 0L);
                 break;
             case ACTION_STOP:
+                resumeOnFocusGain = false;
                 releasePlayer();
                 currentStreamUrl = "";
                 abandonAudioFocus();
@@ -351,6 +373,7 @@ public class PlaybackService extends Service {
         currentStreamUrl = url;
 
         releasePlayer();
+        resumeOnFocusGain = false;
         playWhenPrepared = true;
         isPrepared = false;
         isPlaying = true;
@@ -443,6 +466,7 @@ public class PlaybackService extends Service {
     }
 
     private void resumeNativeInternal(boolean notifyJs) {
+        resumeOnFocusGain = false;
         if (mediaPlayer != null && isPrepared) {
             requestAudioFocus();
             applyEffectiveVolume();
@@ -611,6 +635,8 @@ public class PlaybackService extends Service {
                         .build();
                     audioFocusRequestObj = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .setAcceptsDelayedFocusGain(true)
                         .setOnAudioFocusChangeListener(focusListener)
                         .build();
                 }

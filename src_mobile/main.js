@@ -354,6 +354,8 @@
   let failHandledSession = -1;
   let skipTimer = null;
 
+  let fastRetryTrackId = '';
+
   function handlePlaybackFailure(sessionId, desc) {
     if (sessionId !== playSessionId || failHandledSession === sessionId) return;
     failHandledSession = sessionId;
@@ -363,6 +365,11 @@
     }
     if (currentTrack && bridge.invalidateTrackStream) {
       bridge.invalidateTrackStream(currentTrack.id);
+    }
+    if (currentTrack && currentTrack.source !== 'local' && fastRetryTrackId !== currentTrack.id) {
+      fastRetryTrackId = currentTrack.id;
+      playTrack(currentTrack, currentIndex, null, { forceProbe: true, isFastRetry: true });
+      return;
     }
     isPlaying = false;
     updateGlobalUI();
@@ -798,10 +805,11 @@
   }
 
   // --- PLAYBACK CONTROL ---
-  async function playTrack(track, index, newQueue = null) {
+  async function playTrack(track, index, newQueue = null, opts = {}) {
     cancelCrossfade();
     audio.volume = 1.0;
     if (!track) return;
+    if (!opts?.isFastRetry) fastRetryTrackId = '';
     const prevDur = usingNativeAudio ? (nativeDuration || currentTrack?.duration || 0) : (audio?.duration || 0);
     const prevPos = usingNativeAudio ? (nativeCurrentTime || 0) : (audio?.currentTime || 0);
     if (currentTrack && track.id !== currentTrack.id && prevDur >= 35 && prevPos >= 1.5 && prevPos < 15) {
@@ -828,7 +836,7 @@
       audio.pause();
 
       // Resolve stream URL via Mobile Bridge
-      const streamUrl = await bridge.getTrackAudioUrl(track);
+      const streamUrl = await bridge.getTrackAudioUrl(track, { forceProbe: Boolean(opts?.forceProbe) });
       if (sessionId !== playSessionId) return;
       if (!streamUrl) {
         throw new Error('Поток не найден: ' + (track.title || track.id));
@@ -858,8 +866,9 @@
           window.mintpyLyrics.onTrackChange(track);
         }
         const nextIdx = currentIndex + 1;
-        if (nextIdx < queue.length && bridge.prefetchTrack) {
-          setTimeout(() => bridge.prefetchTrack(queue[nextIdx]), 800);
+        if (bridge.prefetchTrack) {
+          if (nextIdx < queue.length) setTimeout(() => bridge.prefetchTrack(queue[nextIdx]), 350);
+          if (nextIdx + 1 < queue.length) setTimeout(() => bridge.prefetchTrack(queue[nextIdx + 1]), 1200);
         }
         return;
       }
@@ -885,8 +894,9 @@
         window.mintpyLyrics.onTrackChange(track);
       }
       const nextIdx = currentIndex + 1;
-      if (nextIdx < queue.length && bridge.prefetchTrack) {
-        setTimeout(() => bridge.prefetchTrack(queue[nextIdx]), 800);
+      if (bridge.prefetchTrack) {
+        if (nextIdx < queue.length) setTimeout(() => bridge.prefetchTrack(queue[nextIdx]), 350);
+        if (nextIdx + 1 < queue.length) setTimeout(() => bridge.prefetchTrack(queue[nextIdx + 1]), 1200);
       }
     } catch (e) {
       if (e && e.name === 'AbortError') return;

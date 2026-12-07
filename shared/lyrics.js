@@ -127,7 +127,7 @@
 
     document.getElementById('lyricsCloseBtn').onclick = closeLyrics;
     overlay.onclick = (e) => {
-      if (e.target === overlay) closeLyrics();
+      if (e.target === overlay || e.target.id === 'lyricsBackdrop') closeLyrics();
     };
 
     const scrollArea = document.getElementById('lyricsScrollArea');
