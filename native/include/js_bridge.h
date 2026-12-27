@@ -137,6 +137,9 @@ inline const wchar_t* kInjectedBridgeJs = LR"JS(
     getIslandState: () => invoke('window:get-island-state'),
     setIslandConfig: (cfg) => invoke('window:set-island-config', cfg || {}),
     cycleIslandDock: () => invoke('window:island-cycle-dock'),
+    islandDragStart: (grabNormX) => window.chrome.webview.postMessage({ op: 'window:island-drag-start', args: { grabNormX: Number(grabNormX) || 0 } }),
+    islandDragEnd: () => window.chrome.webview.postMessage({ op: 'window:island-drag-end' }),
+    onIslandJelly: (cb) => onEvent('window:island-jelly', cb),
     onMiniModeChange: (cb) => onEvent('window:mini-mode-changed', cb),
     onMiniTransition: (cb) => onEvent('window:mini-transition', cb),
     onIslandState: (cb) => onEvent('window:island-state', cb)
@@ -146,7 +149,7 @@ inline const wchar_t* kInjectedBridgeJs = LR"JS(
   window.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if (e.target.closest('button, input, select, a, .wb, .mini-wb, .mini-ctrl, .island-btn, .island-ctrl, .island-scrubber, .island-vol-track, .island-art-btn')) return;
-    const dragRegion = e.target.closest('.drag-bar, .mini-topbar, .mini-body, .island-shell');
+    const dragRegion = e.target.closest('.drag-bar');
     if (dragRegion) {
       window.chrome.webview.postMessage({ op: '__startDrag' });
     }

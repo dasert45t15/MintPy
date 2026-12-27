@@ -1,49 +1,92 @@
-/* MintPy v6.0.0 — Mobile animations.css */
-/* ==================== MOBILE SMOOTH ANIMATIONS ==================== */
+/* MintPy v6.3.0 — Mobile Adaptive Classic animations.css */
+/* ==================== MOBILE SMOOTH TRANSITIONS ==================== */
 .mobile-app,
 .bottom-nav,
 .settings-group,
 .header-style-tag {
-  transition: background-color 0.32s ease, border-color 0.26s ease, color 0.22s ease;
+  transition: background-color 0.3s ease, border-color 0.24s ease, color 0.2s ease;
 }
 
-@keyframes m-view-in {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
+/* ==================== DIRECTIONAL VIEW & ADAPTIVE ROW CHOREOGRAPHY ==================== */
+@keyframes m-view-directional {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--m-slide-x, 18px), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .view-enter {
-  animation: m-view-in 0.28s var(--ease-smooth) backwards;
+  animation: m-view-directional 0.26s var(--ease-out) backwards;
 }
 
 @keyframes m-row-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.985); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--m-row-y, 12px), 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .track-row,
 .settings-group,
 .queue-item.q-enter {
-  animation: m-row-in 0.26s var(--ease-smooth) backwards;
-  animation-delay: calc(var(--row-i, 0) * 24ms);
+  animation: m-row-in 0.24s var(--ease-out) backwards;
+  animation-delay: calc(var(--row-i, 0) * 20ms);
 }
 
 .no-enter .settings-group {
-  animation: none !important;
+  animation: none;
 }
 
 .track-row {
-  transition: transform 0.16s var(--ease-spring), background-color 0.18s ease, border-color 0.2s ease;
+  transition:
+    transform 0.18s var(--ease-out),
+    background-color 0.18s ease,
+    border-color 0.2s ease,
+    opacity 0.22s var(--ease-out),
+    max-height 0.22s var(--ease-out),
+    padding 0.22s var(--ease-out),
+    margin 0.22s var(--ease-out);
 }
 
 .track-row:active {
-  transform: scale(0.98);
+  transform: scale(0.985);
+}
+
+.row-removing {
+  opacity: 0;
+  transform: translate3d(14px, 0, 0) scale(0.985);
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  border-color: transparent;
+  pointer-events: none;
+}
+
+@keyframes m-pl-receive {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 var(--accent-glow); }
+  45% { transform: scale(1.025); box-shadow: 0 0 18px 1px var(--accent-glow); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+.pl-receive-pulse {
+  animation: m-pl-receive 0.36s var(--ease-out);
 }
 
 .track-row.active .track-ttl {
   color: var(--accent);
 }
 
+/* ==================== ACTIVE EQUALIZER BARS ==================== */
 .track-row .m-eq-bars,
 .queue-item .m-eq-bars {
   display: none;
@@ -88,47 +131,59 @@
   100% { transform: scaleY(0.42); }
 }
 
-/* Home Stage, Artwork & Track Transitions */
+/* ==================== HOME STAGE, ARTWORK & DIRECTIONAL TRACK SWAP ==================== */
 .home-cover {
-  transition: transform 0.36s var(--ease-smooth), box-shadow 0.36s ease;
+  transition: transform 0.32s var(--ease-out), box-shadow 0.32s ease;
 }
 
 .home-art-stage.playing .home-cover {
-  transform: scale(1.025);
+  transform: scale(1.02);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.58), 0 0 24px var(--accent-glow);
 }
 
 @keyframes m-cover-swap {
-  from { opacity: 0.35; transform: scale(0.92); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0.35;
+    transform: translate3d(var(--m-track-x, 0px), var(--m-track-y, 0px), 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .home-cover.track-swap {
-  animation: m-cover-swap 0.36s var(--ease-smooth);
+  animation: m-cover-swap 0.28s var(--ease-out);
 }
 
 @keyframes m-text-swap {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translate3d(var(--m-track-x, 0px), var(--m-track-y, 6px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .home-title.track-swap,
 .home-artist.track-swap {
-  animation: m-text-swap 0.3s var(--ease-smooth);
+  animation: m-text-swap 0.26s var(--ease-out);
 }
 
-/* Transport Controls & Play Button Pulse */
+/* ==================== TRANSPORT CONTROLS & MICRO-INTERACTIONS ==================== */
 .home-play-btn {
-  transition: transform 0.2s var(--ease-spring), box-shadow 0.26s ease, background-color 0.2s ease;
+  transition: transform 0.18s var(--ease-out), box-shadow 0.24s ease, background-color 0.2s ease;
 }
 
 .home-play-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 
 @keyframes m-play-pulse {
   0%, 100% { box-shadow: 0 6px 18px var(--accent-glow); }
-  50% { box-shadow: 0 8px 28px var(--accent-glow); }
+  50% { box-shadow: 0 8px 26px var(--accent-glow); }
 }
 
 .home-play-btn.playing {
@@ -136,13 +191,13 @@
 }
 
 @keyframes m-icon-pop {
-  0% { transform: scale(0.72); opacity: 0.5; }
+  0% { transform: scale(0.8); opacity: 0.5; }
   100% { transform: scale(1); opacity: 1; }
 }
 
 .home-play-btn.icon-pop .ico,
 .mini-ctrl-btn.icon-pop .ico {
-  animation: m-icon-pop 0.24s var(--ease-spring);
+  animation: m-icon-pop 0.2s var(--ease-out);
 }
 
 .home-ctrl-btn,
@@ -156,7 +211,7 @@
 .sub-nav-btn,
 .track-action-btn,
 .sleep-btn {
-  transition: transform 0.16s var(--ease-spring), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  transition: transform 0.16s var(--ease-out), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
 .mini-ctrl-btn:active,
@@ -167,31 +222,31 @@
 .segment-btn:active,
 .sub-nav-btn:active,
 .sleep-btn:active {
-  transform: scale(0.93);
+  transform: scale(0.94);
 }
 
 @keyframes m-heart-pop {
   0% { transform: scale(1); }
-  40% { transform: scale(1.38); }
-  75% { transform: scale(0.9); }
+  40% { transform: scale(1.32); }
+  75% { transform: scale(0.92); }
   100% { transform: scale(1); }
 }
 
 .fav-pop {
-  animation: m-heart-pop 0.36s var(--ease-spring);
+  animation: m-heart-pop 0.32s var(--ease-out);
 }
 
 @keyframes m-tag-pop {
-  0% { transform: scale(0.9); }
-  55% { transform: scale(1.08); }
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.06); }
   100% { transform: scale(1); }
 }
 
 .header-style-tag.tag-pop {
-  animation: m-tag-pop 0.32s var(--ease-spring);
+  animation: m-tag-pop 0.28s var(--ease-out);
 }
 
-/* Timeline Bar Seeking Smooth Reveal */
+/* ==================== TIMELINE BAR SEEKING ==================== */
 .timeline-track {
   transition: height 0.16s ease;
 }
@@ -202,65 +257,34 @@
 
 .timeline-thumb {
   transform: translate(-50%, -50%) scale(0.6);
-  transition: opacity 0.18s ease, transform 0.22s var(--ease-spring);
+  transition: opacity 0.18s ease, transform 0.2s var(--ease-out);
 }
 
 .timeline-bar.seeking .timeline-thumb,
 .timeline-bar:active .timeline-thumb {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1.1);
+  transform: translate(-50%, -50%) scale(1.08);
 }
 
-/* Expandable Playlist Import Card */
+/* ==================== IMPORT CARD & LYRICS ==================== */
 @keyframes m-card-expand {
   from { opacity: 0; transform: translateY(-8px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .import-card.open {
-  animation: m-card-expand 0.24s var(--ease-smooth) backwards;
+  animation: m-card-expand 0.22s var(--ease-out) backwards;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .view-enter,
-  .track-row,
-  .settings-group,
-  .queue-item.q-enter,
-  .home-play-btn.playing,
-  .home-art-stage.playing::before,
-  .nav-tab.active .ico,
-  .queue-sheet-overlay,
-  .queue-sheet,
-  .import-card.open {
-    animation: none !important;
-  }
-  .m-eq-bars i {
-    animation: none !important;
-  }
-  #bg-shader-canvas {
-    display: none !important;
-  }
+.lyric-line {
+  transition: transform 0.26s var(--ease-out), color 0.22s ease, opacity 0.22s ease;
 }
 
-/* ==================== v6.0 MOBILE TOUCH CHOREOGRAPHY ==================== */
-
-/* Directional Tab Slide Transitions */
-@keyframes m-view-directional {
-  from {
-    opacity: 0;
-    transform: translate3d(var(--m-slide-x, 18px), 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
+.lyric-line.active {
+  transform: scale(1.04);
 }
 
-.view-enter {
-  animation: m-view-directional 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-/* Theme Crossfade Veil */
+/* ==================== THEME VEIL, TOUCH RIPPLE, SPARKS & CREATE PULSE ==================== */
 .m-theme-veil {
   position: fixed;
   inset: 0;
@@ -271,15 +295,14 @@
 }
 
 .m-theme-veil.active {
-  animation: m-veil-flash 0.36s ease-out forwards;
+  animation: m-veil-flash 0.36s var(--ease-out) forwards;
 }
 
 @keyframes m-veil-flash {
-  0% { opacity: 0.48; }
+  0% { opacity: 0.44; }
   100% { opacity: 0; }
 }
 
-/* Native Touch Ripple */
 .nav-tab,
 .home-play-btn,
 .home-ctrl-btn,
@@ -296,10 +319,10 @@
   position: absolute;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 70%);
   transform: scale(0.15);
-  opacity: 0.85;
-  animation: m-ripple-expand 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0.8;
+  animation: m-ripple-expand 0.44s var(--ease-out) forwards;
 }
 
 @keyframes m-ripple-expand {
@@ -309,7 +332,6 @@
   }
 }
 
-/* Mobile Heart Spark Particle Burst */
 .m-spark-burst {
   position: fixed;
   width: 0;
@@ -320,20 +342,20 @@
 
 .m-spark-burst i {
   position: absolute;
-  left: -3px;
-  top: -3px;
-  width: 6px;
-  height: 6px;
+  left: -2.5px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow);
-  animation: m-spark-fly 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  box-shadow: 0 0 7px var(--accent-glow);
+  animation: m-spark-fly 0.44s var(--ease-out) forwards;
 }
 
 @keyframes m-spark-fly {
   0% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   100% {
     opacity: 0;
@@ -341,11 +363,48 @@
   }
 }
 
-/* Smooth Active Karaoke Lyric Glow on Mobile */
-.lyric-line {
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.22s ease, opacity 0.22s ease;
+.m-fx-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
 }
 
-.lyric-line.active {
-  transform: scale(1.04);
+.m-create-pulse {
+  position: fixed;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  animation: m-create-ring 0.42s var(--ease-out) forwards;
+}
+
+@keyframes m-create-ring {
+  0% { opacity: 0.85; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(3.8); }
+}
+
+/* ==================== REDUCED MOTION ==================== */
+@media (prefers-reduced-motion: reduce) {
+  .view-enter,
+  .track-row,
+  .settings-group,
+  .queue-item.q-enter,
+  .home-play-btn.playing,
+  .home-art-stage.playing::before,
+  .nav-tab.active .ico,
+  .queue-sheet-overlay,
+  .queue-sheet,
+  .import-card.open {
+    animation: none;
+  }
+  .m-eq-bars i {
+    animation: none;
+  }
+  #bg-shader-canvas {
+    display: none;
+  }
 }

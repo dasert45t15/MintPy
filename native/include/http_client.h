@@ -12,6 +12,7 @@ namespace mintpy {
 struct HttpResponse {
   int status = 0;
   std::string body;
+  std::string final_url;
   std::map<std::string, std::string> headers;
   bool ok() const { return status >= 200 && status < 400; }
 };
@@ -20,6 +21,7 @@ struct ResolvedStream {
   std::string url;
   std::string user_agent;
   bool from_fast_vr = false;
+  bool force_range_zero = false;
   bool ok() const { return !url.empty(); }
 };
 
@@ -54,8 +56,13 @@ class HttpClient {
   static void report_fast_stream_failure();
   static void report_fast_stream_success();
 
-  // Smart resolver for placeholder tracks (yt:ytsearch:...)
-  static nlohmann::json resolve_search_track(const std::string& artist, const std::string& title, double duration = 0);
+  // Smart resolver for placeholder tracks (yt:ytsearch:...) and broken-track mirror replacement
+  static nlohmann::json resolve_search_track(
+      const std::string& artist,
+      const std::string& title,
+      double duration = 0,
+      const std::vector<std::string>& exclude_ids = {},
+      const std::wstring& ytdlp_path = L"");
 
   // Import playlists from Spotify, YouTube / YouTube Music, or Yandex Music
   static nlohmann::json import_playlist_from_url(const std::string& url, const std::wstring& ytdlp_path = L"");

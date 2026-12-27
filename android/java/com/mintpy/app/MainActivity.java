@@ -169,8 +169,8 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored) {}
                 }
-                conn.setConnectTimeout(5500);
-                conn.setReadTimeout(8500);
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(8000);
                 if ("POST".equalsIgnoreCase(currentMethod) && body != null) {
                     conn.setDoOutput(true);
                     byte[] input = body.getBytes(StandardCharsets.UTF_8);
@@ -451,8 +451,8 @@ public class MainActivity extends Activity {
                         while ((n = in.read(buf)) != -1) {
                             fos.write(buf, 0, n);
                             written += n;
-                            if (written > 80L * 1024L * 1024L) {
-                                throw new RuntimeException("Track exceeds 80 MB limit");
+                            if (written > 200L * 1024L * 1024L) {
+                                throw new RuntimeException("Track exceeds 200 MB limit");
                             }
                         }
                         fos.flush();

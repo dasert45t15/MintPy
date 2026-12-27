@@ -135,11 +135,15 @@ function applySettings(s) {
   applyAudioSettings(s);
   applyStylePhrases(s.style || 'zen');
   syncWallpaperVideoSetting(s);
+  const islandStyle = s.miniIslandStyle === 'vinyl' ? 'vinyl' : 'cinema';
+  root.dataset.islandStyle = islandStyle;
+  window.MintPyIsland?.setStyle?.(islandStyle);
   bridge.setIslandConfig?.({
     edge: s.miniDockEdge || 'top',
     yRatio: typeof s.miniDockYRatio === 'number' ? s.miniDockYRatio : 0.35,
     autoHide: s.miniAutoHide !== false,
-    hideInFullscreen: s.miniHideInFullscreen === true
+    hideInFullscreen: s.miniHideInFullscreen === true,
+    islandStyle
   });
 
   if (prevLang !== nextLang) {
@@ -151,6 +155,8 @@ function applySettings(s) {
 }
 
 let _lastWallpaperKey = '';
+let _lastWallpaperUrl = '';
+let _lastWallpaperKind = 'video';
 async function syncWallpaperVideoSetting(s) {
   const inMini = Boolean(document.body && document.body.classList.contains('mini-mode'));
   const wpMode = s.miniWallpaperMode || 'sync';
@@ -179,6 +185,8 @@ async function syncWallpaperVideoSetting(s) {
   window.mintpyWallpaperVideo?.setEnabled?.(enabled);
   if (!activeWp || !activeWp.path) {
     _lastWallpaperKey = '';
+    _lastWallpaperUrl = '';
+    window.MintPyIsland?.setWallpaper?.('', 'video');
     if (window.mintpyWallpaperVideo?.setCustomMedia) {
       window.mintpyWallpaperVideo.setCustomMedia('', 'video');
     } else {
@@ -189,7 +197,10 @@ async function syncWallpaperVideoSetting(s) {
 
   const slotTag = (inMini && wpMode !== 'sync') ? `mini:${wpMode}` : 'sync';
   const key = `${slotTag}:${activeWp.id}:${activeWp.path}:${activeWp.kind || 'video'}`;
-  if (key === _lastWallpaperKey && window.mintpyWallpaperVideo?.isVideoActive?.()) return;
+  if (key === _lastWallpaperKey && window.mintpyWallpaperVideo?.isVideoActive?.()) {
+    window.MintPyIsland?.setWallpaper?.(_lastWallpaperUrl, _lastWallpaperKind);
+    return;
+  }
   _lastWallpaperKey = key;
 
   try {
@@ -203,6 +214,9 @@ async function syncWallpaperVideoSetting(s) {
       return;
     }
     const url = `${info.base}/local?path=${encodeURIComponent(activeWp.path)}&t=${info.token}`;
+    _lastWallpaperUrl = url;
+    _lastWallpaperKind = activeWp.kind || 'video';
+    window.MintPyIsland?.setWallpaper?.(_lastWallpaperUrl, _lastWallpaperKind);
     if (window.mintpyWallpaperVideo?.setCustomMedia) {
       window.mintpyWallpaperVideo.setCustomMedia(url, activeWp.kind || 'video');
     } else {
@@ -452,7 +466,7 @@ function renderSettings() {
 
     <div class="settings-group" id="wallpaperGalleryGroup">
       <div class="wp-gallery-header">
-        <h3>🖼️ ${tr('set_wp_gallery_title')}</h3>
+        <h3>${tr('set_wp_gallery_title')}</h3>
         <button class="search-btn" id="addWallpaperGalleryBtn" style="padding:0 16px;">${tr('set_wp_add_btn')}</button>
       </div>
       <p class="muted" style="font-size:12px;margin:0;line-height:1.45;">${tr('set_wp_gallery_desc')}</p>
@@ -486,8 +500,31 @@ function renderSettings() {
     </div>
 
     <div class="settings-group" id="islandSettingsGroup">
-      <h3>🏝️ ${tr('set_island_title')}</h3>
+      <h3>${tr('set_island_title')}</h3>
       <p class="muted" style="font-size:12px;margin:0 0 12px;line-height:1.45;">${tr('set_island_desc')}</p>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;padding-bottom:14px;">
+        <label style="font-size:12.5px;">${tr('set_island_style')}</label>
+        <div class="island-style-grid" id="islandStyleGrid">
+          <button type="button" class="island-style-card ${(s.miniIslandStyle || 'cinema') === 'cinema' ? 'active' : ''}" data-island-style="cinema">
+            <span class="island-style-preview cinema" aria-hidden="true">
+              <i class="isp-art"></i>
+              <i class="isp-lines"></i>
+              <i class="isp-dot"></i>
+            </span>
+            <strong>${tr('set_island_style_cinema')}</strong>
+            <span>${tr('set_island_style_cinema_desc')}</span>
+          </button>
+          <button type="button" class="island-style-card ${s.miniIslandStyle === 'vinyl' ? 'active' : ''}" data-island-style="vinyl">
+            <span class="island-style-preview vinyl" aria-hidden="true">
+              <i class="isp-disc"></i>
+              <i class="isp-lines"></i>
+              <i class="isp-pill"></i>
+            </span>
+            <strong>${tr('set_island_style_vinyl')}</strong>
+            <span>${tr('set_island_style_vinyl_desc')}</span>
+          </button>
+        </div>
+      </div>
       <div class="setting-row">
         <label>${tr('set_island_autohide')}</label>
         <div class="toggle-switch ${s.miniAutoHide !== false ? 'active' : ''}" id="setIslandAutoHide" role="switch" aria-checked="${Boolean(s.miniAutoHide !== false)}"></div>
@@ -630,7 +667,7 @@ function renderSettings() {
     </div>
 
     <div class="settings-group" id="lanSyncGroup">
-      <h3>📱 ${tr('set_lansync_title')}</h3>
+      <h3>${tr('set_lansync_title')}</h3>
       <p class="muted" style="font-size:12px;margin:0 0 12px;line-height:1.5;">${tr('set_lansync_desc')}</p>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
         <button class="search-btn" id="lanSyncToggleBtn" style="padding:0 18px;">${tr('set_lansync_start')}</button>
@@ -648,7 +685,7 @@ function renderSettings() {
     </div>
 
     <div class="settings-group" id="cacheSettingsGroup">
-      <h3>💾 ${tr('set_cache_title')}</h3>
+      <h3>${tr('set_cache_title')}</h3>
       <p class="muted" style="font-size:12px;margin:0 0 10px;line-height:1.45;">${tr('set_cache_desc')}</p>
       <div class="setting-row">
         <label id="cacheStatsLabel">${tr('set_cache_stats', { count: cacheStats.count, size: formatBytes(cacheStats.totalBytes) })}</label>
@@ -687,6 +724,7 @@ function renderSettings() {
   contentInner.querySelectorAll('.settings-group').forEach((g, idx) => {
     g.style.setProperty('--row-i', String(Math.min(idx, 8)));
   });
+  window.mintpyFX?.applyAdaptiveStagger?.(contentInner);
 
   renderKeybinds(cur);
   hydrateMissingGalleryThumbs(cur);
@@ -960,6 +998,17 @@ function renderSettings() {
       debounceSave(cur);
     };
   }
+  contentInner.querySelectorAll('.island-style-card').forEach((card) => {
+    card.onclick = () => {
+      const nextStyle = card.dataset.islandStyle === 'vinyl' ? 'vinyl' : 'cinema';
+      cur.miniIslandStyle = nextStyle;
+      contentInner.querySelectorAll('.island-style-card').forEach((c) => {
+        c.classList.toggle('active', c.dataset.islandStyle === nextStyle);
+      });
+      applySettings(cur);
+      debounceSave(cur);
+    };
+  });
   const setIslandWpMode = $('#setIslandWpMode');
   if (setIslandWpMode) {
     setIslandWpMode.onchange = function () {
@@ -1260,6 +1309,7 @@ function renderSettings() {
       importStatus.textContent = tr('pl_modal_transferring');
       try {
         const pl = await bridge.importPlaylistFromUrl(url);
+        window.mintpyFX?.celebratePlaylistCreate?.(importBtn);
         importStatus.style.color = 'var(--green)';
         importStatus.textContent = `"${pl.name}" (${pl.trackCount})`;
         importInput.value = '';

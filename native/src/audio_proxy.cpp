@@ -330,10 +330,10 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
   if (pathname == "/youtube") {
     std::string vid = params["v"];
     static const std::regex id_re(R"(^[A-Za-z0-9_-]{6,20}$)");
-    bool is_search = (vid.rfind("ytsearch:", 0) == 0 && vid.size() > 9 && vid.size() <= 200);
+    bool is_search = (vid.rfind("ytsearch:", 0) == 0 && vid.size() > 9 && vid.size() <= 512);
     if (is_search) {
       for (unsigned char ch : vid) {
-        if (ch < 0x20 || ch == '"' || ch == '`' || ch == '|') { is_search = false; break; }
+        if (ch < 0x20) { is_search = false; break; }
       }
     }
     if (vid.empty() || (!is_search && !std::regex_match(vid, id_re))) {
@@ -371,23 +371,41 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
       }
 
       last_status = 0;
+      const std::string upstream_range = (rs.force_range_zero && range_hdr.empty()) ? "bytes=0-" : range_hdr;
+      const bool synthetic_range = (rs.force_range_zero && range_hdr.empty());
       ok = HttpClient::stream_url(
           rs.url,
-          range_hdr,
+          upstream_range,
           [&](int status, const std::map<std::string, std::string>& up_hdrs) -> bool {
             last_status = status;
             if (status < 200 || status >= 400) {
               return false;
             }
+            const int client_status = (synthetic_range && status == 206) ? 200 : status;
             std::ostringstream oss;
-            oss << "HTTP/1.1 " << status << (status == 206 ? " Partial Content" : " OK") << "\r\n"
+            oss << "HTTP/1.1 " << client_status << (client_status == 206 ? " Partial Content" : " OK") << "\r\n"
                 << common_cors_headers();
             bool has_accept_ranges = false;
+            bool has_content_length = false;
             for (const char* k : {"content-type", "content-length", "content-range", "accept-ranges"}) {
+              if (synthetic_range && std::string(k) == "content-range") continue;
               auto it = up_hdrs.find(k);
               if (it != up_hdrs.end()) {
                 oss << k << ": " << it->second << "\r\n";
                 if (std::string(k) == "accept-ranges") has_accept_ranges = true;
+                if (std::string(k) == "content-length") has_content_length = true;
+              }
+            }
+            if (synthetic_range && !has_content_length) {
+              auto crit = up_hdrs.find("content-range");
+              if (crit != up_hdrs.end()) {
+                auto slash = crit->second.rfind('/');
+                if (slash != std::string::npos) {
+                  std::string total_str = trim_copy(crit->second.substr(slash + 1));
+                  if (!total_str.empty() && total_str != "*") {
+                    oss << "content-length: " << total_str << "\r\n";
+                  }
+                }
               }
             }
             if (!has_accept_ranges) oss << "accept-ranges: bytes\r\n";

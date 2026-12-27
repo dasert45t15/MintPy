@@ -1,24 +1,37 @@
-/* MintPy v6.0.0 — Desktop animations.css */
-/* ==================== GLOBAL SMOOTH ANIMATIONS ==================== */
+/* MintPy v6.3.0 — Desktop Adaptive Classic animations.css */
+/* ==================== GLOBAL SMOOTH TRANSITIONS ==================== */
 .panel,
 .titlebar,
 .player-bar,
 .settings-group {
-  transition: background-color 0.32s ease, border-color 0.28s ease, color 0.24s ease, box-shadow 0.28s ease;
+  transition: background-color 0.3s ease, border-color 0.26s ease, color 0.22s ease, box-shadow 0.26s ease;
 }
 
-@keyframes mp-view-in {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
+/* ==================== DIRECTIONAL VIEW & ADAPTIVE ROW CHOREOGRAPHY ==================== */
+@keyframes mp-view-directional {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--mp-view-x, 0px), var(--mp-view-y, 12px), 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .content-inner.view-enter > * {
-  animation: mp-view-in 0.32s var(--ease-smooth) backwards;
+  animation: mp-view-directional 0.28s var(--ease-out) backwards;
 }
 
 @keyframes mp-row-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: translate3d(var(--mp-row-x, 0px), var(--mp-row-y, 10px), 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .track-row,
@@ -26,18 +39,50 @@
 .rec-card,
 .queue-item,
 .settings-group {
-  animation: mp-row-in 0.28s var(--ease-smooth) backwards;
-  animation-delay: calc(var(--row-i, 0) * 24ms);
+  animation: mp-row-in 0.26s var(--ease-out) backwards;
+  animation-delay: calc(var(--row-i, 0) * 20ms);
+}
+
+#queueList.no-queue-enter .queue-item {
+  animation: none;
+}
+
+@keyframes mp-queue-jelly-settle {
+  0% { transform: scale(1.045, 0.935); }
+  38% { transform: scale(0.975, 1.032); }
+  70% { transform: scale(1.012, 0.99); }
+  100% { transform: scale(1, 1); }
+}
+
+.queue-item.queue-jelly-settle {
+  animation: mp-queue-jelly-settle 0.36s var(--ease-out);
 }
 
 .track-row {
-  transition: background-color 0.18s ease, border-color 0.2s ease, transform 0.2s var(--ease-smooth), opacity 0.18s ease;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.2s ease,
+    transform 0.22s var(--ease-out),
+    opacity 0.22s var(--ease-out),
+    max-height 0.22s var(--ease-out),
+    padding 0.22s var(--ease-out),
+    margin 0.22s var(--ease-out);
 }
 
 .track-row.row-removing {
-  opacity: 0 !important;
-  transform: translateX(18px) scale(0.98) !important;
+  opacity: 0;
+  transform: translate3d(14px, 0, 0) scale(0.985);
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  border-color: transparent;
   pointer-events: none;
+}
+
+.track-row:hover {
+  box-shadow: inset 2px 0 0 var(--red-soft);
 }
 
 .track-row.playing-row {
@@ -49,7 +94,7 @@
   color: var(--red);
 }
 
-/* 3-bar active track equalizer indicator */
+/* ==================== ACTIVE EQUALIZER INDICATOR ==================== */
 .eq-bars {
   display: inline-flex;
   align-items: flex-end;
@@ -84,37 +129,64 @@
   100% { transform: scaleY(0.42); }
 }
 
-/* Tactile controls, buttons & badges */
+/* ==================== TACTILE CONTROLS, NAV & BADGES ==================== */
 .track-action,
 .queue-action,
 .pl-icon {
-  transition: transform 0.2s var(--ease-spring), color 0.18s ease, background-color 0.18s ease;
+  transition: transform 0.18s var(--ease-out), color 0.18s ease, background-color 0.18s ease;
 }
 
 .track-action:hover,
 .queue-action:hover:not(:disabled) {
-  transform: scale(1.12);
+  transform: scale(1.1);
 }
 
 .track-action:active,
 .queue-action:active:not(:disabled) {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 
 .pl-row:hover .pl-icon {
-  transform: rotate(0deg) scale(1.06);
+  transform: rotate(0deg) scale(1.05);
+}
+
+.nav-btn {
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s var(--ease-out),
+    box-shadow 0.24s ease;
+}
+
+.nav-btn:hover:not(.active) {
+  transform: translateX(3px);
+}
+
+.nav-btn.active {
+  border-color: color-mix(in srgb, var(--red) 34%, var(--ios-convex-border));
+  box-shadow: inset 3.5px 0 0 var(--red), 0 4px 16px var(--red-soft);
+}
+
+@keyframes mp-pl-receive {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 var(--red-soft); }
+  45% { transform: scale(1.04); box-shadow: 0 0 18px 2px var(--red-soft); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+.nav-btn.pl-receive-pulse {
+  animation: mp-pl-receive 0.36s var(--ease-out);
 }
 
 @keyframes mp-heart-pop {
   0% { transform: scale(1); }
-  40% { transform: scale(1.38); }
-  75% { transform: scale(0.9); }
+  40% { transform: scale(1.32); }
+  75% { transform: scale(0.92); }
   100% { transform: scale(1); }
 }
 
 .fav-btn.fav-pop,
 .track-action.fav-btn.fav-pop {
-  animation: mp-heart-pop 0.36s var(--ease-spring);
+  animation: mp-heart-pop 0.32s var(--ease-out);
 }
 
 @keyframes mp-play-pulse {
@@ -122,7 +194,7 @@
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.5), inset 0 -2px 4px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(165, 32, 45, 0.38);
   }
   50% {
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55), inset 0 -2px 4px rgba(0, 0, 0, 0.4), 0 6px 26px rgba(165, 32, 45, 0.62);
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55), inset 0 -2px 4px rgba(0, 0, 0, 0.4), 0 6px 24px rgba(165, 32, 45, 0.58);
   }
 }
 
@@ -131,33 +203,45 @@
 }
 
 @keyframes mp-icon-pop {
-  0% { transform: scale(0.72); opacity: 0.5; }
+  0% { transform: scale(0.8); opacity: 0.5; }
   100% { transform: scale(1); opacity: 1; }
 }
 
 .play-btn.icon-pop .ico {
-  animation: mp-icon-pop 0.24s var(--ease-spring);
+  animation: mp-icon-pop 0.2s var(--ease-out);
 }
 
-/* Now playing cover & metadata swap */
+/* ==================== DIRECTIONAL COVER & METADATA SWAP ==================== */
 @keyframes mp-text-swap {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translate3d(var(--mp-track-x, 0px), var(--mp-track-y, 6px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 #npTitle.track-swap,
 #npArtist.track-swap,
 .home-track-copy.track-swap {
-  animation: mp-text-swap 0.28s var(--ease-smooth);
+  animation: mp-text-swap 0.26s var(--ease-out);
 }
 
 @keyframes mp-cover-swap {
-  from { opacity: 0.35; transform: translateY(-50%) scale(0.95); }
-  to { opacity: 1; transform: translateY(-50%) scale(1); }
+  from {
+    opacity: 0.35;
+    transform: translate3d(var(--mp-track-x, 0px), calc(-50% + var(--mp-track-y, 0px)), 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
 }
 
 .home-cover {
-  transition: transform 0.38s var(--ease-smooth), box-shadow 0.38s ease;
+  transition: transform 0.34s var(--ease-out), box-shadow 0.34s ease;
 }
 
 .home-cover:hover {
@@ -165,7 +249,7 @@
 }
 
 .home-cover.track-swap {
-  animation: mp-cover-swap 0.38s var(--ease-smooth);
+  animation: mp-cover-swap 0.3s var(--ease-out);
 }
 
 @keyframes mp-float {
@@ -182,9 +266,9 @@
   50% { opacity: 1; }
 }
 
-/* Smooth seek & volume thumbs */
+/* ==================== SMOOTH SEEK & VOLUME THUMBS ==================== */
 .seek-fill::after {
-  transition: transform 0.18s var(--ease-spring), box-shadow 0.18s ease;
+  transition: transform 0.16s var(--ease-out), box-shadow 0.18s ease;
 }
 
 .seek-bar:hover .seek-fill::after,
@@ -197,7 +281,7 @@
   transition: width 0.08s linear;
 }
 
-/* Modals, Popups & Pickers */
+/* ==================== MODALS, POPUPS & PICKERS ==================== */
 @keyframes mp-overlay-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -209,74 +293,73 @@
 }
 
 @keyframes mp-modal-in {
-  from { opacity: 0; transform: translateY(16px) scale(0.95); }
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes mp-modal-out {
   from { opacity: 1; transform: translateY(0) scale(1); }
-  to { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 0; transform: translateY(10px) scale(0.96); }
 }
 
 @keyframes mp-picker-in {
-  from { opacity: 0; transform: translate(-50%, -46%) scale(0.94); }
+  from { opacity: 0; transform: translate(-50%, -47%) scale(0.96); }
   to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
 @keyframes mp-picker-out {
   from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  to { opacity: 0; transform: translate(-50%, -46%) scale(0.95); }
+  to { opacity: 0; transform: translate(-50%, -47%) scale(0.96); }
 }
 
 .modal-overlay {
-  animation: mp-overlay-in 0.2s ease backwards;
+  animation: mp-overlay-in 0.18s ease backwards;
 }
 
 .modal-overlay.closing {
-  animation: mp-overlay-out 0.18s ease forwards;
+  animation: mp-overlay-out 0.16s ease forwards;
   pointer-events: none;
 }
 
 .modal {
-  animation: mp-modal-in 0.28s var(--ease-spring) backwards;
+  animation: mp-modal-in 0.24s var(--ease-out) backwards;
 }
 
 .modal-overlay.closing .modal {
-  animation: mp-modal-out 0.18s ease forwards;
+  animation: mp-modal-out 0.16s ease forwards;
 }
 
 #plPicker {
-  animation: mp-picker-in 0.26s var(--ease-spring) backwards;
+  animation: mp-picker-in 0.22s var(--ease-out) backwards;
 }
 
 #plPicker.closing {
-  animation: mp-picker-out 0.18s ease forwards;
+  animation: mp-picker-out 0.16s ease forwards;
   pointer-events: none;
 }
 
 .pl-pick-row {
-  transition: background-color 0.16s ease, transform 0.16s var(--ease-smooth);
+  transition: background-color 0.16s ease, transform 0.16s var(--ease-out);
 }
 
 .pl-pick-row:hover {
   transform: translateX(3px);
 }
 
-/* Lyrics & Sleep Popups internal scale transitions */
 .lyrics-card,
 .sleep-popup {
-  transition: transform 0.3s var(--ease-spring), opacity 0.24s ease;
+  transition: transform 0.26s var(--ease-out), opacity 0.22s ease;
   transform: translateY(0) scale(1);
   opacity: 1;
 }
 
 .lyrics-overlay.hidden .lyrics-card,
 .sleep-menu.hidden .sleep-popup {
-  transform: translateY(18px) scale(0.95);
+  transform: translateY(16px) scale(0.96);
   opacity: 0;
 }
 
-/* Floating Animated Toasts */
+/* ==================== FLOATING TOASTS ==================== */
 .mp-toast {
   position: fixed;
   bottom: 92px;
@@ -295,8 +378,8 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
   opacity: 0;
-  transform: translate(-50%, 14px) scale(0.95);
-  transition: opacity 0.26s var(--ease-smooth), transform 0.28s var(--ease-spring);
+  transform: translate(-50%, 14px) scale(0.96);
+  transition: opacity 0.24s var(--ease-out), transform 0.24s var(--ease-out);
 }
 
 .mp-toast.show {
@@ -309,45 +392,7 @@
   transform: translate(-50%, 10px) scale(0.96);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .content-inner.view-enter > *,
-  .track-row,
-  .pl-row,
-  .rec-card,
-  .queue-item,
-  .settings-group,
-  .empty .home-brand-logo,
-  .play-btn.playing,
-  .rec-loading-shimmer,
-  .modal-overlay,
-  .modal,
-  #plPicker {
-    animation: none !important;
-  }
-  .eq-bars i {
-    animation: none !important;
-  }
-}
-
-/* ==================== v6.0 NEXT-GEN DESKTOP CHOREOGRAPHY ==================== */
-
-/* Directional View Transitions */
-@keyframes mp-view-directional {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--mp-view-shift, 14px), 0) scale(0.992);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.content-inner.view-enter > * {
-  animation: mp-view-directional 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-/* Cinematic Theme Switch Veil */
+/* ==================== THEME VEIL, RIPPLES, SPARKS, 3D CARD TILT ==================== */
 .mp-theme-veil {
   position: fixed;
   inset: 0;
@@ -355,19 +400,17 @@
   pointer-events: none;
   background: radial-gradient(circle at 50% 45%, var(--red-soft), transparent 72%);
   opacity: 0;
-  transition: opacity 0.38s ease;
 }
 
 .mp-theme-veil.active {
-  animation: mp-veil-flash 0.42s ease-out forwards;
+  animation: mp-veil-flash 0.4s var(--ease-out) forwards;
 }
 
 @keyframes mp-veil-flash {
-  0% { opacity: 0.42; }
+  0% { opacity: 0.38; }
   100% { opacity: 0; }
 }
 
-/* Pointer Ripple Effect */
 .play-btn,
 .ctrl-btn,
 .nav-btn,
@@ -382,10 +425,10 @@
   position: absolute;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 70%);
   transform: scale(0.15);
-  opacity: 0.85;
-  animation: mp-ripple-expand 0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0.8;
+  animation: mp-ripple-expand 0.48s var(--ease-out) forwards;
 }
 
 @keyframes mp-ripple-expand {
@@ -395,7 +438,6 @@
   }
 }
 
-/* Favorite Heart Spark Particle Burst */
 .mp-spark-burst {
   position: fixed;
   width: 0;
@@ -406,40 +448,39 @@
 
 .mp-spark-burst i {
   position: absolute;
-  left: -3px;
-  top: -3px;
-  width: 6px;
-  height: 6px;
+  left: -2.5px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--red);
   box-shadow: 0 0 8px var(--red);
-  animation: mp-spark-fly 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: mp-spark-fly 0.46s var(--ease-out) forwards;
 }
 
 .mp-spark-burst i:nth-child(even) {
   background: var(--gold, #eab308);
-  box-shadow: 0 0 8px var(--gold, #eab308);
-  width: 5px;
-  height: 5px;
+  box-shadow: 0 0 7px var(--gold, #eab308);
+  width: 4px;
+  height: 4px;
 }
 
 @keyframes mp-spark-fly {
   0% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--dx, 20px), var(--dy, -20px), 0) scale(0.2);
+    transform: translate3d(var(--dx, 18px), var(--dy, -18px), 0) scale(0.2);
   }
 }
 
-/* 3D Interactive Card Glare & Hover Lift */
 .rec-card,
 .pl-row {
   position: relative;
   will-change: transform;
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease, border-color 0.22s ease;
+  transition: transform 0.24s var(--ease-out), box-shadow 0.24s ease, border-color 0.2s ease;
 }
 
 .rec-card::after,
@@ -450,8 +491,8 @@
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle 140px at var(--glare-x, 50%) var(--glare-y, 50%), rgba(255, 255, 255, 0.16), transparent 72%);
-  transition: opacity 0.22s ease;
+  background: radial-gradient(circle 140px at var(--glare-x, 50%) var(--glare-y, 50%), rgba(255, 255, 255, 0.14), transparent 72%);
+  transition: opacity 0.2s ease;
 }
 
 .rec-card.is-tilting::after,
@@ -459,34 +500,83 @@
   opacity: 1;
 }
 
-/* Smooth Track Row & Sidebar Nav Micro-Motion */
-.track-row:hover {
-  box-shadow: inset 2px 0 0 var(--red-soft);
-}
-
-.nav-btn {
-  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
-}
-
-.nav-btn:hover:not(.active) {
-  transform: translateX(3px);
-}
-
-.nav-btn.active {
-  border-color: color-mix(in srgb, var(--red) 34%, var(--ios-convex-border));
-  box-shadow: inset 3.5px 0 0 var(--red), 0 4px 16px var(--red-soft);
-}
-
-/* Karaoke Lyric Smooth Active Glow */
+/* ==================== KARAOKE LYRIC GLOW ==================== */
 .lyric-line {
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), color 0.26s ease, opacity 0.26s ease, text-shadow 0.3s ease;
+  transition: transform 0.28s var(--ease-out), color 0.24s ease, opacity 0.24s ease, text-shadow 0.28s ease;
 }
 
 .lyric-line.active {
-  transform: scale(1.05) translateX(4px);
-  text-shadow: 0 0 22px var(--red-soft);
+  transform: scale(1.04) translateX(4px);
+  text-shadow: 0 0 20px var(--red-soft);
 }
 
 .lyric-line.near {
   opacity: 0.72;
+}
+
+/* ==================== CLASSIC FX LAYER (CREATE PULSE & ORB TRANSFER) ==================== */
+.mp-fx-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
+}
+
+.mp-create-pulse {
+  position: fixed;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  border-radius: 50%;
+  border: 2px solid var(--red);
+  animation: mp-create-ring 0.42s var(--ease-out) forwards;
+}
+
+@keyframes mp-create-ring {
+  0% { opacity: 0.85; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(3.8); }
+}
+
+.mp-trail-orb {
+  position: fixed;
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 14px var(--red-soft);
+  pointer-events: none;
+  animation: mp-trail-arc 0.42s var(--ease-out) forwards;
+}
+
+@keyframes mp-trail-arc {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.1); }
+  100% { opacity: 0; transform: translate3d(var(--tx, 100px), var(--ty, -80px), 0) scale(0.32); }
+}
+
+/* ==================== REDUCED MOTION ==================== */
+@media (prefers-reduced-motion: reduce) {
+  .content-inner.view-enter > *,
+  .track-row,
+  .pl-row,
+  .rec-card,
+  .queue-item,
+  .settings-group,
+  .empty .home-brand-logo,
+  .play-btn.playing,
+  .rec-loading-shimmer,
+  .modal-overlay,
+  .modal,
+  #plPicker {
+    animation: none;
+  }
+  .eq-bars i {
+    animation: none;
+  }
+  .home-tonearm {
+    transition-duration: 0.01ms;
+  }
 }

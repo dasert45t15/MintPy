@@ -213,7 +213,7 @@ public class LocalAudioProxy {
     private void handleClient(Socket client) {
         HttpURLConnection conn = null;
         try {
-            client.setSoTimeout(20000);
+            client.setSoTimeout(45000);
             client.setTcpNoDelay(true);
             BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
             OutputStream out = client.getOutputStream();
@@ -303,7 +303,7 @@ public class LocalAudioProxy {
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(12000);
-                conn.setReadTimeout(20000);
+                conn.setReadTimeout(45000);
                 String ua = (entry.userAgent != null && !entry.userAgent.trim().isEmpty())
                     ? entry.userAgent
                     : "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
@@ -364,9 +364,14 @@ public class LocalAudioProxy {
             if (!"HEAD".equals(method) && code >= 200 && code < 400) {
                 try (InputStream in = conn.getInputStream()) {
                     byte[] buf = new byte[32768];
+                    long written = 0;
                     int n;
                     while ((n = in.read(buf)) != -1) {
                         out.write(buf, 0, n);
+                        written += n;
+                        if (written <= 131072) {
+                            out.flush();
+                        }
                     }
                     out.flush();
                 }

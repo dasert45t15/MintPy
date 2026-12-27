@@ -37,6 +37,7 @@ class DataStore {
   nlohmann::json add_to_playlist(const std::string& playlist_id, const nlohmann::json& track);
   nlohmann::json remove_from_playlist(const std::string& playlist_id, const std::string& track_id);
   nlohmann::json add_imported_playlist(const std::string& name, const nlohmann::json& tracks);
+  bool update_resolved_track(const std::string& old_id, const std::string& new_id, double duration, const std::string& artwork);
 
   nlohmann::json get_playback_state();
   void save_playback_state(const nlohmann::json& state);

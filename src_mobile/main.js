@@ -136,7 +136,7 @@
   }
 
   const THEME_LIST = MobileThemes.THEME_LIST || [
-    { id: 'zen', name: 'Zen', emoji: '🎋' }
+    { id: 'zen', name: 'Zen', emoji: '' }
   ];
   const EQ_PRESETS = MobileThemes.EQ_PRESETS || [];
   const SPEED_OPTIONS = MobileThemes.SPEED_OPTIONS || [0.85, 1.0, 1.15, 1.25, 1.5];
@@ -371,6 +371,42 @@
       playTrack(currentTrack, currentIndex, null, { forceProbe: true, isFastRetry: true });
       return;
     }
+    if (currentTrack && currentTrack.source !== 'local' && currentTrack.title && bridge.resolveSearchTrack && !currentTrack._mirrorTried) {
+      currentTrack._mirrorTried = true;
+      const failedTrack = currentTrack;
+      const failedId = failedTrack.id;
+      bridge.resolveSearchTrack({ ...failedTrack, excludeIds: failedId ? [failedId] : [] }).then((mirror) => {
+        if (sessionId === playSessionId && mirror && mirror.id && mirror.id !== failedId) {
+          failedTrack.id = mirror.id;
+          if (mirror.duration) failedTrack.duration = mirror.duration;
+          if (mirror.artwork && (!failedTrack.artwork || /scdn\.co\/|spotifycdn\.com\//.test(failedTrack.artwork))) {
+            failedTrack.artwork = mirror.artwork;
+          }
+          bridge.savePlaybackState({ queue, currentIndex });
+          fastRetryTrackId = '';
+          playTrack(failedTrack, currentIndex, null, { isFastRetry: true });
+          return;
+        }
+        isPlaying = false;
+        updateGlobalUI();
+        consecutiveFailures++;
+        const canSkip = queue.length > 1 || repeatMode !== 'off';
+        if (consecutiveFailures >= 3 || !canSkip) {
+          consecutiveFailures = 0;
+          showToast(`Не удалось воспроизвести: ${desc}`, 'error');
+          return;
+        }
+        showToast(`Ошибка трека (${desc}), переключаем...`, 'error');
+        skipTimer = setTimeout(() => {
+          if (sessionId === playSessionId) nextTrack();
+        }, 1200);
+      }).catch(() => {
+        if (sessionId !== playSessionId) return;
+        isPlaying = false;
+        updateGlobalUI();
+      });
+      return;
+    }
     isPlaying = false;
     updateGlobalUI();
     consecutiveFailures++;
@@ -414,7 +450,9 @@
 
   let mobileWaveMode = (typeof localStorage !== 'undefined' && localStorage.getItem('mintpy-wave-mode')) || 'all';
   let mobileRecentWaveSeeds = [];
+  let mobileShownWaveIds = [];
   let mobileWaveTracks = null;
+  let mobilePlayingWaveMode = false;
   let mobileTrackFinishReportedId = '';
   const MOBILE_WAVE_MODES = [
     { id: 'all', label: 'Моя волна' },
@@ -429,9 +467,10 @@
     const context = opts.context || 'wave';
     const mode = opts.mode || mobileWaveMode || 'all';
     const rotateSeeds = Boolean(opts.rotateSeeds);
+    const desiredCount = opts.maxResults || (context === 'autoplay' ? 4 : 8);
 
-    if (context === 'wave' && !forceRefresh && Array.isArray(mobileWaveTracks) && mobileWaveTracks.length > 0) {
-      return mobileWaveTracks;
+    if (context === 'wave' && !forceRefresh && Array.isArray(mobileWaveTracks) && mobileWaveTracks.length >= desiredCount) {
+      return mobileWaveTracks.slice(0, desiredCount);
     }
 
     const [historyList, favoritesList] = await Promise.all([
@@ -449,12 +488,12 @@
           context,
           tasteProfile,
           recentSeedIds: rotateSeeds ? mobileRecentWaveSeeds : [],
-          maxSeeds: context === 'autoplay' ? 1 : 3
+          maxSeeds: context === 'autoplay' ? 1 : (opts.maxSeeds || 3)
         })
       : [];
 
     if (context === 'wave' && seeds.length > 0) {
-      mobileRecentWaveSeeds = [...mobileRecentWaveSeeds, ...seeds.map((s) => s.vid)].slice(-9);
+      mobileRecentWaveSeeds = [...mobileRecentWaveSeeds, ...seeds.map((s) => s.vid)].slice(-12);
     }
 
     const reasonTextMap = {
@@ -484,35 +523,39 @@
       history: historyList,
       favorites: favoritesList,
       tasteProfile,
-      maxResults: context === 'autoplay' ? 3 : 6,
+      recentlyShownIds: rotateSeeds ? mobileShownWaveIds : [],
+      jitter: context === 'wave' ? (rotateSeeds ? 2.2 : 0.9) : 0.35,
+      maxResults: desiredCount,
       maxPerArtist: context === 'autoplay' ? 1 : 2
     };
 
     let results = U.rankWaveCandidates ? U.rankWaveCandidates(candidateGroups, rankOpts) : [];
 
-    if (results.length === 0 && bridge.searchTracks) {
+    // Fallback when user has only local tracks or no YT seeds yet
+    if (results.length < Math.min(4, desiredCount) && bridge.searchTracks) {
       const seedArtist = String(currentTrack?.artist || favoritesList?.[0]?.artist || historyList?.[0]?.artist || '')
         .split(',')[0]
         .trim();
-      if (seedArtist) {
-        try {
-          const searched = await bridge.searchTracks(seedArtist);
-          if (Array.isArray(searched) && U.rankWaveCandidates) {
-            results = U.rankWaveCandidates([{ tracks: searched, reason: 'По артисту' }], rankOpts);
-          }
-        } catch {}
-      }
+      const query = seedArtist || (mode === 'upbeat' ? 'indie dance synthpop hits' : 'chill indie lofi electronic');
+      try {
+        const searched = await bridge.searchTracks(query);
+        if (Array.isArray(searched) && U.rankWaveCandidates) {
+          const reason = seedArtist ? 'По артисту' : 'Подборка волны';
+          results = U.rankWaveCandidates([...candidateGroups, { tracks: searched, reason }], rankOpts);
+        }
+      } catch {}
     }
 
-    if (context === 'wave') {
+    if (context === 'wave' && results.length > 0) {
       mobileWaveTracks = results;
+      mobileShownWaveIds = [...mobileShownWaveIds, ...results.map((r) => r.id)].slice(-36);
     }
     return results;
   }
 
   async function maybeAutoQueueRecommended(remaining) {
     if (isAutoQueueing || !currentTrack) return;
-    if (currentIndex + 1 < queue.length) return;
+    if (currentIndex + 2 < queue.length) return;
     if (typeof remaining === 'number' && remaining > 25) return;
 
     const currentKey = getTrackKey(currentTrack);
@@ -522,7 +565,13 @@
     lastAutoQueuedTrackKey = currentKey;
 
     try {
-      const recs = await fetchMobileWave(true, { context: 'autoplay', mode: 'all' });
+      const activeMode = mobilePlayingWaveMode ? (mobileWaveMode || 'all') : 'all';
+      const recs = await fetchMobileWave(true, {
+        context: mobilePlayingWaveMode ? 'wave' : 'autoplay',
+        mode: activeMode,
+        maxResults: 4,
+        maxSeeds: mobilePlayingWaveMode ? 2 : 1
+      });
       const existingKeys = new Set(queue.map(getTrackKey));
       const additions = [];
       for (const item of (recs || [])) {
@@ -536,7 +585,7 @@
         queue.push(...additions);
         bridge.savePlaybackState({ queue, currentIndex });
         if (typeof updateGlobalUI === 'function') updateGlobalUI();
-        showToast('✨ Волна подобрала продолжение', 'info');
+        showToast('Волна подобрала продолжение', 'info');
       }
     } catch (e) {
       console.warn('Auto-queue failed:', e);
@@ -558,7 +607,7 @@
     if (remaining > 25 || remaining <= 0) return;
 
     if (repeatMode === 'one') return;
-    if (repeatMode === 'off' && currentIndex + 1 >= queue.length) {
+    if (repeatMode === 'off' && currentIndex + 2 >= queue.length) {
       await maybeAutoQueueRecommended(remaining);
     }
 
@@ -824,6 +873,8 @@
     if (newQueue) {
       queue = [...newQueue];
       consecutiveFailures = 0;
+      mobilePlayingWaveMode = Boolean(opts?.fromWave);
+      if (!opts?.fromWave) mobileWaveTracks = null;
     }
     currentIndex = index;
     currentTrack = track;
@@ -971,6 +1022,7 @@
     cancelCrossfade();
     audio.volume = 1.0;
     if (!queue.length) return;
+    window.mintpyMobileFX?.setTrackDirection?.(1);
     const nextIdx = (currentIndex + 1) % queue.length;
     playTrack(queue[nextIdx], nextIdx);
   }
@@ -990,6 +1042,7 @@
       }
       return;
     }
+    window.mintpyMobileFX?.setTrackDirection?.(-1);
     let prevIdx = currentIndex - 1;
     if (prevIdx < 0) prevIdx = queue.length - 1;
     playTrack(queue[prevIdx], prevIdx);
@@ -1279,7 +1332,7 @@
         <section class="mobile-wave-section" id="mobileWaveSection">
           <div class="mobile-wave-head">
             <div>
-              <div class="mobile-wave-badge">✨ МОЯ ВОЛНА</div>
+              <div class="mobile-wave-badge">МОЯ ВОЛНА</div>
               <div class="mobile-wave-sub">YouTube Music Radio под твой вкус</div>
             </div>
             <div class="mobile-wave-head-actions">
@@ -1357,27 +1410,9 @@
 
     const addToPlBtn = $('#homeAddToPlBtn');
     if (addToPlBtn) {
-      addToPlBtn.onclick = async () => {
+      addToPlBtn.onclick = () => {
         if (!currentTrack) return;
-        const pls = await bridge.getPlaylists();
-        if (!pls.length) {
-          const name = window.prompt('Нет плейлистов. Создайте первый:');
-          if (name && name.trim()) {
-            const newPl = await bridge.createPlaylist(name.trim());
-            await bridge.addToPlaylist(newPl.id, currentTrack);
-            alert(`Трек добавлен в "${name.trim()}"`);
-          }
-          return;
-        }
-        const names = pls.map((p, i) => `${i + 1}. ${p.name} (${p.tracks?.length || 0})`).join('\n');
-        const choice = window.prompt(`Выберите плейлист (введите номер):\n${names}`);
-        if (choice) {
-          const idx = parseInt(choice, 10) - 1;
-          if (idx >= 0 && idx < pls.length) {
-            await bridge.addToPlaylist(pls[idx].id, currentTrack);
-            alert(`Трек добавлен в "${pls[idx].name}"`);
-          }
-        }
+        openPlaylistPickerSheet(currentTrack);
       };
     }
 
@@ -1438,7 +1473,13 @@
       const listEl = $('#homeWaveList');
       if (!listEl) return;
       if (force) listEl.innerHTML = '<div class="mobile-wave-loading">Обновляем волну...</div>';
-      const recs = await fetchMobileWave(force, { context: 'wave', mode: mobileWaveMode, rotateSeeds: rotate });
+      const recs = await fetchMobileWave(force, {
+        context: 'wave',
+        mode: mobileWaveMode,
+        rotateSeeds: rotate,
+        maxResults: 8,
+        maxSeeds: 3
+      });
       if (!document.contains(listEl)) return;
       if (!recs || !recs.length) {
         listEl.innerHTML = '<div class="mobile-wave-loading">Включите или лайкните пару треков, чтобы волна настроилась</div>';
@@ -1449,13 +1490,32 @@
           <img class="mobile-wave-art" src="${safeArtwork(t.artwork)}" alt="" loading="lazy">
           <div class="mobile-wave-meta">
             <div class="mobile-wave-ttl">${esc(t.title)}</div>
-            <div class="mobile-wave-arttxt">${esc(t.artist)}${t._matchReason ? ' · ' + esc(t._matchReason) : ''}</div>
+            <div class="mobile-wave-arttxt">${esc(t.artist)}${t.duration ? ' · ' + fmtTime(t.duration) : ''}${t._matchReason ? ' · ' + esc(t._matchReason) : ''}</div>
           </div>
-          <button class="mobile-wave-dislike" data-idx="${i}" title="Не предлагать">&times;</button>
+          <button class="mobile-wave-act-btn mobile-wave-next" data-idx="${i}" title="Играть следующим">+</button>
+          <button class="mobile-wave-act-btn mobile-wave-dislike" data-idx="${i}" title="Не предлагать">&times;</button>
         </div>
       `).join('');
 
       listEl.onclick = (e) => {
+        const nextBtn = e.target.closest('.mobile-wave-next');
+        if (nextBtn) {
+          e.stopPropagation();
+          const idx = parseInt(nextBtn.dataset.idx, 10);
+          const t = recs[idx];
+          if (!t) return;
+          const existing = queue.findIndex((q) => q.id === t.id);
+          let insertAt = Math.max(0, currentIndex + 1);
+          if (existing >= 0) {
+            queue.splice(existing, 1);
+            if (existing < currentIndex) currentIndex--;
+            if (existing < insertAt) insertAt--;
+          }
+          queue.splice(insertAt, 0, t);
+          bridge.savePlaybackState({ queue, currentIndex });
+          showToast(`Следующим: ${t.title}`, 'info');
+          return;
+        }
         const disBtn = e.target.closest('.mobile-wave-dislike');
         if (disBtn) {
           e.stopPropagation();
@@ -1475,7 +1535,7 @@
         const idx = parseInt(row.dataset.idx, 10);
         const picked = recs[idx];
         if (!picked) return;
-        playTrack(picked, 0, [picked, ...recs.filter((x) => x.id !== picked.id)]);
+        playTrack(picked, 0, [picked, ...recs.filter((x) => x.id !== picked.id)], { fromWave: true });
       };
     };
 
@@ -1489,10 +1549,16 @@
     const wavePlayBtn = $('#homeWavePlayBtn');
     if (wavePlayBtn) {
       wavePlayBtn.onclick = async () => {
-        showToast('✨ Запускаем Мою волну...', 'info');
-        const recs = await fetchMobileWave(true, { context: 'wave', mode: mobileWaveMode, rotateSeeds: true });
+        showToast('Запускаем Мою волну...', 'info');
+        const recs = await fetchMobileWave(true, {
+          context: 'wave',
+          mode: mobileWaveMode,
+          rotateSeeds: true,
+          maxResults: 14,
+          maxSeeds: 4
+        });
         if (recs && recs.length) {
-          playTrack(recs[0], 0, recs);
+          playTrack(recs[0], 0, recs, { fromWave: true });
         } else {
           showToast('Сначала выберите или лайкните трек', 'info');
         }
@@ -1692,6 +1758,7 @@
         </button>
       </div>`;
     }).join('');
+    window.mintpyMobileFX?.applyAdaptiveStagger?.(container, { selector: '.track-row' });
 
     // Update favorite heart icons
     bridge.getFavorites().then(favs => {
@@ -1764,6 +1831,7 @@
       const row = e.target.closest('.track-row');
       if (row) {
         const idx = parseInt(row.dataset.idx, 10);
+        window.mintpyMobileFX?.setTrackDirection?.(0);
         playTrack(tracks[idx], idx, tracks);
       }
     };
@@ -1889,6 +1957,238 @@
     renderTab(true);
   }
 
+  // ==================== HARMONIOUS PLAYLIST BOTTOM SHEETS ====================
+  function flyCoverToTarget(sourceEl, targetEl, artSrc) {
+    if (!sourceEl || !targetEl) return;
+    try {
+      const s = sourceEl.getBoundingClientRect();
+      const t = targetEl.getBoundingClientRect();
+      if (!s.width || !t.width) return;
+      const fly = document.createElement('img');
+      fly.className = 'pl-fly-thumb';
+      fly.src = artSrc || '../assets/mintpy-logo.png';
+      fly.style.left = `${s.left}px`;
+      fly.style.top = `${s.top}px`;
+      fly.style.width = `${s.width}px`;
+      fly.style.height = `${s.height}px`;
+      document.body.appendChild(fly);
+      void fly.offsetWidth;
+      const dx = (t.left + t.width * 0.5) - (s.left + s.width * 0.5);
+      const dy = (t.top + t.height * 0.5) - (s.top + s.height * 0.5);
+      requestAnimationFrame(() => {
+        fly.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(0.38) rotate(8deg)`;
+        fly.style.opacity = '0.18';
+      });
+      setTimeout(() => fly.remove(), 460);
+    } catch (_) {}
+  }
+
+  function createMobileSheet(innerHtml, extraClass = 'pl-sheet') {
+    const prev = document.getElementById('plModalOverlay');
+    if (prev) prev.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'plModalOverlay';
+    overlay.className = 'queue-sheet-overlay';
+    overlay.innerHTML = `<div class="queue-sheet ${extraClass}">${innerHtml}</div>`;
+    const closeSheet = () => {
+      if (overlay.classList.contains('closing')) return;
+      overlay.classList.add('closing');
+      setTimeout(() => overlay.remove(), 210);
+    };
+    overlay.onclick = (e) => {
+      if (e.target === overlay) closeSheet();
+    };
+    document.body.appendChild(overlay);
+    return { overlay, closeSheet };
+  }
+
+  function openCreatePlaylistSheet({ title = 'Новый плейлист', placeholder = 'Например: Ночной вайб', submitLabel = 'Создать', onCreate }) {
+    const { overlay, closeSheet } = createMobileSheet(`
+      <div class="queue-sheet-header">
+        <div class="queue-sheet-title">${icon('playlist')} ${esc(title)}</div>
+        <button class="chip-btn" id="plSheetCloseBtn">&times;</button>
+      </div>
+      <div class="pl-sheet-body">
+        <input type="text" class="search-input pl-sheet-input" id="plNameField" placeholder="${esc(placeholder)}" maxlength="80" autocomplete="off">
+        <div class="pl-sheet-actions">
+          <button class="pl-sheet-btn-ghost" id="plCreateCancelBtn">Отмена</button>
+          <button class="pl-sheet-btn-primary" id="plCreateSubmitBtn">${esc(submitLabel)}</button>
+        </div>
+      </div>
+    `);
+    const inp = overlay.querySelector('#plNameField');
+    const subBtn = overlay.querySelector('#plCreateSubmitBtn');
+    overlay.querySelector('#plSheetCloseBtn').onclick = closeSheet;
+    overlay.querySelector('#plCreateCancelBtn').onclick = closeSheet;
+
+    const submit = async () => {
+      const name = String(inp?.value || '').trim();
+      if (!name) {
+        inp?.focus();
+        return;
+      }
+      if (subBtn) subBtn.disabled = true;
+      try {
+        await onCreate?.(name);
+        closeSheet();
+      } catch (err) {
+        showToast(err?.message || 'Не удалось создать плейлист', 'error');
+        if (subBtn) subBtn.disabled = false;
+      }
+    };
+    subBtn.onclick = submit;
+    inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    setTimeout(() => inp?.focus(), 140);
+  }
+
+  function openConfirmSheet({ title = 'Подтверждение', message = '', confirmLabel = 'Удалить', danger = true, onConfirm }) {
+    const { overlay, closeSheet } = createMobileSheet(`
+      <div class="queue-sheet-header">
+        <div class="queue-sheet-title">${esc(title)}</div>
+        <button class="chip-btn" id="plSheetCloseBtn">&times;</button>
+      </div>
+      <div class="pl-sheet-body">
+        <p class="pl-confirm-text">${esc(message)}</p>
+        <div class="pl-sheet-actions">
+          <button class="pl-sheet-btn-ghost" id="plConfirmCancelBtn">Отмена</button>
+          <button class="pl-sheet-btn-primary${danger ? ' danger' : ''}" id="plConfirmOkBtn">${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    `);
+    overlay.querySelector('#plSheetCloseBtn').onclick = closeSheet;
+    overlay.querySelector('#plConfirmCancelBtn').onclick = closeSheet;
+    const okBtn = overlay.querySelector('#plConfirmOkBtn');
+    okBtn.onclick = async () => {
+      okBtn.disabled = true;
+      try {
+        await onConfirm?.();
+        closeSheet();
+      } catch {
+        okBtn.disabled = false;
+      }
+    };
+  }
+
+  async function openPlaylistPickerSheet(track) {
+    if (!track) return;
+    const pls = await bridge.getPlaylists();
+    const trackArt = safeArtwork(track.artwork);
+    const renderRowsHtml = (list) => list.map((p) => {
+      const count = p.tracks ? p.tracks.length : 0;
+      const hasTrack = (p.tracks || []).some((t) => t && t.id === track.id);
+      const cover = p.tracks?.[0]?.artwork ? safeArtwork(p.tracks[0].artwork) : '';
+      return `
+        <div class="pl-pick-row${hasTrack ? ' pl-pick-has' : ''}" data-plid="${esc(p.id)}">
+          <div class="pl-pick-thumb-wrap">
+            ${cover
+              ? `<img class="pl-pick-thumb" src="${cover}" alt="" loading="lazy">`
+              : `<span class="pl-pick-ico">${icon('playlist')}</span>`}
+          </div>
+          <div class="pl-pick-meta">
+            <div class="pl-pick-name">${esc(p.name)}</div>
+            <div class="pl-pick-count">${count} треков</div>
+          </div>
+          <span class="pl-pick-badge">${hasTrack ? '✓' : '+'}</span>
+        </div>
+      `;
+    }).join('');
+
+    const { overlay, closeSheet } = createMobileSheet(`
+      <div class="queue-sheet-header">
+        <div class="queue-sheet-title">${icon('add-to-list')} В плейлист</div>
+        <button class="chip-btn" id="plSheetCloseBtn">&times;</button>
+      </div>
+      <div class="pl-picker-track">
+        <img id="plPickerTrackArt" class="pl-picker-track-art" src="${trackArt}" alt="">
+        <div class="pl-picker-track-meta">
+          <div class="pl-picker-track-ttl">${esc(track.title || 'Без названия')}</div>
+          <div class="pl-picker-track-arttxt">${esc(track.artist || '')}</div>
+        </div>
+      </div>
+      <div class="pl-pick-list" id="plPickList">
+        ${pls.length ? renderRowsHtml(pls) : '<div class="pl-pick-empty">Пока нет плейлистов — создай первый ниже</div>'}
+      </div>
+      <div class="pl-picker-footer">
+        <button class="pl-sheet-btn-ghost pl-toggle-inline-btn" id="plToggleInlineBtn" style="display:${pls.length ? 'flex' : 'none'};">
+          ${icon('plus')} Создать новый плейлист
+        </button>
+        <div class="pl-inline-create" id="plInlineCreateWrap" style="display:${pls.length ? 'none' : 'flex'};">
+          <input type="text" class="search-input pl-sheet-input" id="plInlineInput" placeholder="Название нового плейлиста..." maxlength="80" autocomplete="off">
+          <button class="pl-sheet-btn-primary" id="plInlineCreateBtn">Создать</button>
+        </div>
+      </div>
+    `, 'pl-sheet pl-picker-sheet');
+
+    overlay.querySelector('#plSheetCloseBtn').onclick = closeSheet;
+    const listEl = overlay.querySelector('#plPickList');
+    const toggleBtn = overlay.querySelector('#plToggleInlineBtn');
+    const inlineWrap = overlay.querySelector('#plInlineCreateWrap');
+    const inlineInput = overlay.querySelector('#plInlineInput');
+    const inlineBtn = overlay.querySelector('#plInlineCreateBtn');
+    const srcArtEl = overlay.querySelector('#plPickerTrackArt');
+
+    let busy = false;
+    listEl.onclick = async (e) => {
+      if (busy) return;
+      const row = e.target.closest('.pl-pick-row');
+      if (!row) return;
+      const pl = pls.find((p) => p.id === row.dataset.plid);
+      if (!pl) return;
+      busy = true;
+
+      flyCoverToTarget(srcArtEl, row.querySelector('.pl-pick-thumb-wrap'), trackArt);
+      window.mintpyMobileFX?.animateTrackTransfer?.(srcArtEl, row.querySelector('.pl-pick-thumb-wrap'));
+      try {
+        await bridge.addToPlaylist(pl.id, track);
+        row.classList.add('pl-pick-added');
+        const badge = row.querySelector('.pl-pick-badge');
+        if (badge) badge.textContent = '✓';
+        const cntEl = row.querySelector('.pl-pick-count');
+        if (cntEl && !row.classList.contains('pl-pick-has')) {
+          cntEl.textContent = `${(pl.tracks ? pl.tracks.length : 0) + 1} треков`;
+        }
+        showToast(`✓ Добавлено в «${pl.name}»`, 'success');
+        setTimeout(closeSheet, 480);
+      } catch (err) {
+        showToast(err?.message || 'Ошибка добавления', 'error');
+        busy = false;
+      }
+    };
+
+    if (toggleBtn) {
+      toggleBtn.onclick = () => {
+        toggleBtn.style.display = 'none';
+        inlineWrap.style.display = 'flex';
+        setTimeout(() => inlineInput?.focus(), 80);
+      };
+    }
+
+    const createAndAdd = async () => {
+      if (busy) return;
+      const name = String(inlineInput?.value || '').trim();
+      if (!name) {
+        inlineInput?.focus();
+        return;
+      }
+      busy = true;
+      inlineBtn.disabled = true;
+      try {
+        const created = await bridge.createPlaylist(name);
+        await bridge.addToPlaylist(created.id, track);
+        window.mintpyMobileFX?.celebratePlaylistCreate?.(inlineBtn);
+        showToast(`✓ Создан «${created.name}» и трек добавлен`, 'success');
+        setTimeout(closeSheet, 320);
+      } catch (err) {
+        showToast(err?.message || 'Не удалось создать', 'error');
+        busy = false;
+        inlineBtn.disabled = false;
+      }
+    };
+    inlineBtn.onclick = createAndAdd;
+    inlineInput.onkeydown = (e) => { if (e.key === 'Enter') createAndAdd(); };
+    if (!pls.length) setTimeout(() => inlineInput?.focus(), 140);
+  }
+
   // ==================== PLAYLISTS VIEW RENDERER ====================
   async function renderPlaylists(container) {
     const pls = await bridge.getPlaylists();
@@ -1996,7 +2296,7 @@
     const exportAllBtn = $('#exportAllPlBtn');
     if (exportAllBtn) {
       exportAllBtn.onclick = () => {
-        if (!pls.length) { alert('Нет плейлистов для экспорта'); return; }
+        if (!pls.length) { showToast('Нет плейлистов для экспорта', 'info'); return; }
         const dump = { mintpy_playlists: pls, exported_at: new Date().toISOString() };
         const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
@@ -2007,12 +2307,18 @@
       };
     }
 
-    $('#newPlBtn').onclick = async () => {
-      const name = window.prompt('Название нового плейлиста:');
-      if (name && name.trim()) {
-        await bridge.createPlaylist(name.trim());
-        renderPlaylists(container);
-      }
+    $('#newPlBtn').onclick = () => {
+      openCreatePlaylistSheet({
+        title: 'Новый плейлист',
+        placeholder: 'Название плейлиста...',
+        submitLabel: 'Создать',
+        onCreate: async (name) => {
+          await bridge.createPlaylist(name);
+          window.mintpyMobileFX?.celebratePlaylistCreate?.($('#newPlBtn'));
+          showToast(`✓ Плейлист «${name}» создан`, 'success');
+          renderPlaylists(container);
+        }
+      });
     };
 
     if (pls.length) {
@@ -2039,6 +2345,7 @@
           </button>
         </div>
       `).join('');
+      window.mintpyMobileFX?.applyAdaptiveStagger?.(plCont, { selector: '.track-row' });
 
       plCont.onclick = async (e) => {
         // Add current track to playlist
@@ -2046,8 +2353,13 @@
         if (addBtn) {
           e.stopPropagation();
           if (currentTrack) {
+            const rowEl = addBtn.closest('.track-row');
+            const pl = pls.find((p) => p.id === addBtn.dataset.plid);
             await bridge.addToPlaylist(addBtn.dataset.plid, currentTrack);
-            renderPlaylists(container);
+            if (rowEl) rowEl.classList.add('pl-pick-added');
+            addBtn.innerHTML = icon('check');
+            showToast(`✓ Добавлено в «${pl ? pl.name : 'плейлист'}»`, 'success');
+            setTimeout(() => renderPlaylists(container), 420);
           }
           return;
         }
@@ -2073,10 +2385,18 @@
         const delBtn = e.target.closest('.pl-del-btn');
         if (delBtn) {
           e.stopPropagation();
-          if (window.confirm('Удалить этот плейлист?')) {
-            await bridge.deletePlaylist(delBtn.dataset.plid);
-            renderPlaylists(container);
-          }
+          const pl = pls.find((p) => p.id === delBtn.dataset.plid);
+          openConfirmSheet({
+            title: 'Удалить плейлист?',
+            message: `Плейлист «${pl ? pl.name : 'Без названия'}» будет удалён без возможности восстановления.`,
+            confirmLabel: 'Удалить',
+            danger: true,
+            onConfirm: async () => {
+              await bridge.deletePlaylist(delBtn.dataset.plid);
+              showToast('Плейлист удалён', 'info');
+              renderPlaylists(container);
+            }
+          });
           return;
         }
 
@@ -2094,6 +2414,7 @@
 
   // ==================== PLAYLIST DETAIL VIEW ====================
   async function renderPlaylistDetail(container, playlist) {
+    window.mintpyMobileFX?.setTabDirection?.('playlist-detail');
     let tracks = playlist.tracks || [];
     const findDupIds = (arr) => {
       const seen = new Set();
@@ -2142,7 +2463,10 @@
       </div>
     `;
 
-    $('#plBackBtn').onclick = () => renderPlaylists(container);
+    $('#plBackBtn').onclick = () => {
+      window.mintpyMobileFX?.setTabDirection?.('playlists');
+      renderPlaylists(container);
+    };
 
     $('#plPlayAllBtn').onclick = () => {
       if (tracks.length) {
@@ -2230,6 +2554,7 @@
             </button>
           </div>
         `).join('');
+        window.mintpyMobileFX?.applyAdaptiveStagger?.(listEl, { selector: '.track-row' });
       };
 
       paintRows(tracks);
@@ -2248,16 +2573,24 @@
           e.stopPropagation();
           const idx = parseInt(rmBtn.dataset.idx, 10);
           const track = shownTracks[idx];
+          const rowEl = rmBtn.closest('.track-row');
           if (track) {
             await bridge.removeFromPlaylist(playlist.id, track.id);
             tracks = tracks.filter((x) => x.id !== track.id);
             playlist.tracks = tracks;
-            const q = String($('#plFilterInput')?.value || '').toLowerCase().trim();
-            paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q) || String(t.album || '').toLowerCase().includes(q)) : tracks);
-            if (!tracks.length) {
-              listEl.innerHTML = '<div class="empty-state"><h3>Плейлист пуст</h3><p>Добавьте треки через поиск или с главного экрана</p></div>';
-              const pb = $('#plPlayAllBtn');
-              if (pb) pb.disabled = true;
+            const finishRm = () => {
+              const q = String($('#plFilterInput')?.value || '').toLowerCase().trim();
+              paintRows(q ? tracks.filter((t) => String(t.title || '').toLowerCase().includes(q) || String(t.artist || '').toLowerCase().includes(q) || String(t.album || '').toLowerCase().includes(q)) : tracks);
+              if (!tracks.length) {
+                listEl.innerHTML = '<div class="empty-state"><h3>Плейлист пуст</h3><p>Добавьте треки через поиск или с главного экрана</p></div>';
+                const pb = $('#plPlayAllBtn');
+                if (pb) pb.disabled = true;
+              }
+            };
+            if (window.mintpyMobileFX?.animateRowDelete && rowEl) {
+              window.mintpyMobileFX.animateRowDelete(rowEl, finishRm);
+            } else {
+              finishRm();
             }
           }
           return;
@@ -2266,6 +2599,7 @@
         const row = e.target.closest('.track-row');
         if (row) {
           const idx = parseInt(row.dataset.idx, 10);
+          window.mintpyMobileFX?.setTrackDirection?.(0);
           playTrack(shownTracks[idx], idx, shownTracks);
         }
       };
@@ -2286,11 +2620,11 @@
       <div class="settings-container${animate ? ' view-enter' : ' no-enter'}">
         <!-- 1. Style Theme -->
         <div class="settings-group">
-          <div class="group-title">🎨 Тема оформления</div>
+          <div class="group-title">Тема оформления</div>
           <div class="style-grid">
             ${styles.map(s => `
               <div class="style-card ${settings.style === s.id ? 'active' : ''}" data-style="${s.id}">
-                <span>${s.name} ${s.emoji}</span>
+                <span>${s.name}</span>
                 ${settings.style === s.id ? icon('check') : ''}
               </div>
             `).join('')}
@@ -2299,7 +2633,7 @@
 
         <!-- 2. Appearance -->
         <div class="settings-group">
-          <div class="group-title">🌓 Цветовая схема</div>
+          <div class="group-title">Цветовая схема</div>
           <div class="setting-row">
             <div class="setting-label">
               <span class="setting-title">Режим</span>
@@ -2388,7 +2722,7 @@
         <!-- 2a. Saved Wallpapers Gallery -->
         <div class="settings-group">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <div class="group-title" style="margin:0;">🖼️ Мои обои</div>
+            <div class="group-title" style="margin:0;">Мои обои</div>
             <button class="action-btn" id="addMobileWpBtn" style="flex:0 0 auto;padding:6px 12px;font-size:12px;">+ Добавить</button>
           </div>
           <div class="setting-desc">Загруженные видео (.mp4, .webm) и фото. Широкие видео в режиме «Авто» показываются целиком с мягкой подсветкой краёв, без обрезки.</div>
@@ -2436,7 +2770,7 @@
 
         <!-- 2b. Quick Tools (moved from removed top bar) -->
         <div class="settings-group">
-          <div class="group-title">✨ Инструменты</div>
+          <div class="group-title">Инструменты</div>
           <div class="backup-actions" style="flex-wrap:wrap;">
             <button class="action-btn" id="setHistoryBtn">${icon('history')} <span>История</span></button>
             <button class="action-btn" id="setSleepBtn">${icon('timer')} <span>Таймер сна</span></button>
@@ -2445,7 +2779,7 @@
 
         <!-- 3. Audio & Equalizer -->
         <div class="settings-group">
-          <div class="group-title">🎚️ Звук и Эквалайзер</div>
+          <div class="group-title">Звук и Эквалайзер</div>
           
           <div class="setting-row">
             <div class="setting-label">
@@ -2502,7 +2836,7 @@
 
         <!-- 4. Transfer Music / Import Playlist -->
         <div class="settings-group">
-          <div class="group-title">🔗 Перенос музыки / Импорт плейлиста</div>
+          <div class="group-title">Перенос музыки / Импорт плейлиста</div>
           <div class="setting-desc" style="margin-bottom:8px;">
             Вставьте ссылку на открытый плейлист или альбом из <b>Яндекс Музыки</b>, <b>Spotify</b> или <b>YouTube Music</b>.
           </div>
@@ -2515,7 +2849,7 @@
 
         <!-- 5. Backup & Restore -->
         <div class="settings-group">
-          <div class="group-title">💾 Резервная копия</div>
+          <div class="group-title">Резервная копия</div>
           <div class="setting-desc">Экспорт избранного, плейлистов и настроек в JSON файл.</div>
           <div class="backup-actions">
             <button class="action-btn" id="exportBackupBtn">Экспорт JSON</button>
@@ -2525,7 +2859,7 @@
 
         <!-- 6. App Info & Updates -->
         <div class="settings-group">
-          <div class="group-title">ℹ️ О MintPy Mobile и обновления</div>
+          <div class="group-title">О MintPy Mobile и обновления</div>
           <div class="setting-desc" style="line-height:1.6;">
             <strong>MintPy Mobile v${window.MINTPY_VERSION || '6.2.3'}</strong><br>
             Автор: <strong>Иван Dasert</strong><br>
@@ -2547,6 +2881,7 @@
     container.querySelectorAll('.settings-group').forEach((g, idx) => {
       g.style.setProperty('--row-i', String(Math.min(idx, 7)));
     });
+    if (animate) window.mintpyMobileFX?.applyAdaptiveStagger?.(container, { selector: '.settings-group' });
 
     // Bind Settings
     $$('.style-card').forEach(card => {
@@ -2741,7 +3076,7 @@
         setTimeout(() => {
           const info = window.mintpyWallpaperVideo?.getMediaInfo?.();
           if (info && info.isLandscape && (settings.wallpaperFit || 'smart') === 'smart') {
-            showToast('Широкое видео: включён умный показ целиком без обрезки ✨', 'info');
+            showToast('Широкое видео: включён умный показ целиком без обрезки', 'info');
           } else {
             showToast(`Обои сохранены: ${entry.name}`, 'success');
           }
@@ -2906,7 +3241,7 @@
     if (changed) window.mintpyMobileFX?.flashThemeVeil?.();
     const found = THEME_LIST.find(t => t.id === styleName);
     const tag = $('#headerStyleTag');
-    if (tag) tag.textContent = found ? `${found.name} ${found.emoji}` : styleName;
+    if (tag) tag.textContent = found ? found.name : styleName;
     bridge.saveSettings(settings);
   }
 
@@ -2979,7 +3314,7 @@
         const nextTheme = THEME_LIST[(curIdx + 1) % THEME_LIST.length];
         applyStyle(nextTheme.id);
         triggerAnim(styleTag, 'tag-pop', 360);
-        showToast(`Тема: ${nextTheme.name} ${nextTheme.emoji}`, 'info');
+        showToast(`Тема: ${nextTheme.name}`, 'info');
         if (currentView === 'settings') renderSettings($('#viewRoot'), false);
       };
     }
@@ -3143,7 +3478,7 @@
         <div class="m-update-head">
           <img src="../assets/mintpy-logo.png" alt="MintPy">
           <div>
-            <span class="m-update-badge">✨ НОВАЯ ВЕРСИЯ</span>
+            <span class="m-update-badge">НОВАЯ ВЕРСИЯ</span>
             <h3 style="margin:4px 0 0;font-size:17px;">Доступно обновление</h3>
           </div>
         </div>

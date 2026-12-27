@@ -39,6 +39,7 @@ function renderTrackList(container, tracks, source) {
 
   let renderedCount = Math.min(tracks.length, TRACK_CHUNK_SIZE);
   container.innerHTML = tracks.slice(0, renderedCount).map((t, i) => buildTrackRowHtml(t, i, source)).join('');
+  window.mintpyFX?.applyAdaptiveStagger?.(container, { selector: '.track-row' });
 
   if (renderedCount < tracks.length && typeof IntersectionObserver !== 'undefined') {
     const sentinel = document.createElement('div');
@@ -96,8 +97,7 @@ function renderTrackList(container, tracks, source) {
       await bridge.removeHistoryTrack(track.id);
       tracks.splice(idx, 1);
       window._historyTracks = tracks;
-      row.classList.add('row-removing');
-      setTimeout(() => {
+      const finishRemove = () => {
         row.remove();
         container.querySelectorAll('.track-row').forEach((r, i) => {
           r.dataset.index = i;
@@ -108,7 +108,9 @@ function renderTrackList(container, tracks, source) {
           }
         });
         if (!tracks.length) container.innerHTML = `<div class="empty">${tr('hist_empty')}</div>`;
-      }, 180);
+      };
+      if (window.mintpyFX?.animateRowDelete) window.mintpyFX.animateRowDelete(row, finishRemove);
+      else { row.classList.add('row-removing'); setTimeout(finishRemove, 180); }
       return;
     }
 
@@ -124,8 +126,7 @@ function renderTrackList(container, tracks, source) {
         window._plTracks = tracks;
       }
       showToast(tr('pl_removed_toast'), 'info');
-      row.classList.add('row-removing');
-      setTimeout(() => {
+      const finishRemove = () => {
         row.remove();
         container.querySelectorAll('.track-row').forEach((r, i) => {
           r.dataset.index = i;
@@ -144,7 +145,9 @@ function renderTrackList(container, tracks, source) {
             $('#plFilterInput')?.closest('.library-toolbar')?.remove();
           }
         }
-      }, 180);
+      };
+      if (window.mintpyFX?.animateRowDelete) window.mintpyFX.animateRowDelete(row, finishRemove);
+      else { row.classList.add('row-removing'); setTimeout(finishRemove, 180); }
       return;
     }
 
@@ -167,8 +170,7 @@ function renderTrackList(container, tracks, source) {
         btn.innerHTML = icon('heart-o');
         if (source === 'favorite') {
           tracks.splice(idx, 1);
-          row.classList.add('row-removing');
-          setTimeout(async () => {
+          const finishFavRemove = async () => {
             row.remove();
             container.querySelectorAll('.track-row').forEach((r, i) => {
               r.dataset.index = i;
@@ -188,7 +190,9 @@ function renderTrackList(container, tracks, source) {
                 $('#favFilterInput')?.closest('.library-toolbar')?.remove();
               }
             }
-          }, 180);
+          };
+          if (window.mintpyFX?.animateRowDelete) window.mintpyFX.animateRowDelete(row, finishFavRemove);
+          else { row.classList.add('row-removing'); setTimeout(finishFavRemove, 180); }
         }
       }
       syncPlayerBarTrackActions();
@@ -240,6 +244,7 @@ function renderTrackList(container, tracks, source) {
       return;
     }
 
+    window.mintpyFX?.setTrackDirection?.(0);
     if (source === 'search') playFromSearch(tracks[idx], idx, tracks);
     else if (source === 'local') playLocalTrack(tracks[idx], idx, tracks);
     else if (source === 'favorite') playTrack(tracks[idx], idx, tracks);
@@ -305,6 +310,7 @@ async function showPlaylistPicker(track) {
     el.onmouseenter = () => { el.style.background = 'var(--hover, rgba(255,255,255,0.08))'; };
     el.onmouseleave = () => { el.style.background = ''; };
     el.onclick = async () => {
+      window.mintpyFX?.animateTrackTransfer?.(el, document.querySelector('.nav-btn[data-view="playlists"]'));
       await bridge.addToPlaylist(el.dataset.id, track);
       closeModalSmooth(picker);
       showToast(tr('pl_added_toast'), 'success');
@@ -392,9 +398,231 @@ function updateUI() {
   updateDiscordPresence();
 }
 
-let _dragQueueIndex = null;
+function bindQueueJellyDrag() {
+  if (!queueList || queueList._jellyDragBound) return;
+  queueList._jellyDragBound = true;
 
-function renderQueue() {
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  queueList.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('.queue-actions, button')) return;
+    const item = e.target.closest('.queue-item');
+    if (!item || !queueList.contains(item)) return;
+
+    const fromIdx = Number(item.dataset.queueIndex);
+    if (!Number.isInteger(fromIdx) || fromIdx <= currentIndex) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const itemRect = item.getBoundingClientRect();
+    const grabOffsetY = clamp(startY - itemRect.top, 4, Math.max(8, itemRect.height - 4));
+    const grabNormX = itemRect.width > 0 ? ((startX - itemRect.left) / itemRect.width - 0.5) * 2 : 0;
+
+    let dragging = false;
+    let rafId = 0;
+    let pointerX = startX;
+    let pointerY = startY;
+    let prevPointerX = startX;
+    let prevPointerY = startY;
+    let allItems = [];
+    let slotBaseTops = [];
+    let slotStep = itemRect.height + 6;
+    let startScrollTop = 0;
+    let fromOffset = 0;
+    let targetOffset = 0;
+    let ghost = null;
+
+    // Spring physics state
+    let curX = itemRect.left;
+    let curY = itemRect.top;
+    let tilt = 0, tiltVel = 0;
+    let skewY = 0, skewYVel = 0;
+    let stretch = 0, stretchVel = 0;
+
+    const springK = 0.24;
+    const springDamp = 0.72;
+
+    const applySiblingShifts = () => {
+      for (let i = 0; i < allItems.length; i++) {
+        const el = allItems[i];
+        if (el === item) continue;
+        let shift = 0;
+        if (targetOffset > fromOffset && i > fromOffset && i <= targetOffset) {
+          shift = -slotStep;
+        } else if (targetOffset < fromOffset && i >= targetOffset && i < fromOffset) {
+          shift = slotStep;
+        }
+        el.style.transform = shift ? `translate3d(0, ${shift.toFixed(1)}px, 0)` : '';
+      }
+    };
+
+    const startDrag = () => {
+      dragging = true;
+      queueList._suppressClickUntil = Date.now() + 250;
+      document.body.classList.add('queue-jelly-dragging');
+
+      allItems = Array.from(queueList.querySelectorAll('.queue-item'));
+      fromOffset = allItems.indexOf(item);
+      if (fromOffset < 0) {
+        cleanupListeners();
+        document.body.classList.remove('queue-jelly-dragging');
+        return;
+      }
+      targetOffset = fromOffset;
+      startScrollTop = queueList.scrollTop;
+      slotBaseTops = allItems.map((el) => el.getBoundingClientRect().top);
+      if (slotBaseTops.length >= 2) {
+        const diff = slotBaseTops[1] - slotBaseTops[0];
+        if (diff > 10) slotStep = diff;
+      }
+
+      ghost = item.cloneNode(true);
+      ghost.classList.remove('queue-jelly-settle', 'queue-sibling-shift');
+      ghost.classList.add('queue-drag-ghost');
+      ghost.style.width = `${itemRect.width}px`;
+      ghost.style.height = `${itemRect.height}px`;
+      ghost.style.left = '0px';
+      ghost.style.top = '0px';
+      ghost.style.transform = `translate3d(${curX.toFixed(1)}px, ${curY.toFixed(1)}px, 0) scale(1.03)`;
+      document.body.appendChild(ghost);
+
+      item.classList.add('queue-drag-placeholder');
+      allItems.forEach((el) => {
+        if (el !== item) el.classList.add('queue-sibling-shift');
+      });
+
+      // Pickup jelly impulse
+      stretchVel = -0.11;
+      tiltVel = (grabNormX || 0.3) * 2.5;
+      prevPointerX = pointerX;
+      prevPointerY = pointerY;
+
+      const tick = () => {
+        if (!dragging || !ghost) return;
+
+        // Smooth edge auto-scroll inside queue list
+        const listRect = queueList.getBoundingClientRect();
+        if (pointerY < listRect.top + 42) {
+          queueList.scrollTop -= 6;
+        } else if (pointerY > listRect.bottom - 42) {
+          queueList.scrollTop += 6;
+        }
+
+        const targetX = itemRect.left + (pointerX - startX) * 0.34;
+        const targetY = pointerY - grabOffsetY;
+        const vx = pointerX - prevPointerX;
+        const vy = pointerY - prevPointerY;
+        prevPointerX = pointerX;
+        prevPointerY = pointerY;
+
+        curX += (targetX - curX) * 0.36;
+        curY += (targetY - curY) * 0.36;
+
+        const targetTilt = clamp(vx * 0.42 + vy * grabNormX * 0.28, -11, 11);
+        const targetSkewY = clamp(vy * 0.26, -6.5, 6.5);
+        const targetStretch = clamp(Math.min(Math.abs(vy), 40) * 0.0022, 0, 0.085);
+
+        tiltVel = (tiltVel + (targetTilt - tilt) * springK) * springDamp;
+        tilt += tiltVel;
+
+        skewYVel = (skewYVel + (targetSkewY - skewY) * springK) * springDamp;
+        skewY += skewYVel;
+
+        stretchVel = (stretchVel + (targetStretch - stretch) * springK) * springDamp;
+        stretch += stretchVel;
+
+        const sx = 1.03 - stretch * 0.45;
+        const sy = 1.03 + stretch;
+        ghost.style.transform =
+          `translate3d(${curX.toFixed(1)}px, ${curY.toFixed(1)}px, 0) ` +
+          `rotate(${tilt.toFixed(2)}deg) skewY(${skewY.toFixed(2)}deg) ` +
+          `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+
+        // Live slot calculation accounting for scroll delta
+        const scrollDelta = queueList.scrollTop - startScrollTop;
+        const ghostCenterY = curY + itemRect.height * 0.5;
+        let newTargetOffset = 0;
+        for (let i = 0; i < slotBaseTops.length; i++) {
+          const midY = slotBaseTops[i] - scrollDelta + itemRect.height * 0.5;
+          if (ghostCenterY > midY) newTargetOffset = i;
+        }
+        newTargetOffset = clamp(newTargetOffset, 0, allItems.length - 1);
+
+        if (newTargetOffset !== targetOffset) {
+          tiltVel += Math.sign(newTargetOffset - targetOffset) * 2.4;
+          stretchVel += 0.055;
+          targetOffset = newTargetOffset;
+          applySiblingShifts();
+        }
+
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onMove = (ev) => {
+      pointerX = ev.clientX;
+      pointerY = ev.clientY;
+      if (!dragging) {
+        if (Math.hypot(pointerX - startX, pointerY - startY) > 5) {
+          startDrag();
+        }
+      }
+    };
+
+    const cleanupListeners = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+
+    const onEnd = () => {
+      cleanupListeners();
+      if (!dragging) return;
+      dragging = false;
+      cancelAnimationFrame(rafId);
+      document.body.classList.remove('queue-jelly-dragging');
+      queueList._suppressClickUntil = Date.now() + 260;
+
+      const scrollDelta = queueList.scrollTop - startScrollTop;
+      const destX = itemRect.left;
+      const destY = (slotBaseTops[targetOffset] !== undefined ? slotBaseTops[targetOffset] : itemRect.top) - scrollDelta;
+
+      if (ghost) {
+        ghost.style.transition = 'transform 0.18s cubic-bezier(0.22, 1.18, 0.36, 1), box-shadow 0.18s ease';
+        ghost.style.transform = `translate3d(${destX.toFixed(1)}px, ${destY.toFixed(1)}px, 0) rotate(0deg) skewY(0deg) scale(1.02, 0.96)`;
+        ghost.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.25)';
+      }
+
+      const finalGhost = ghost;
+      ghost = null;
+      const toIdx = currentIndex + 1 + targetOffset;
+
+      setTimeout(() => {
+        if (finalGhost) finalGhost.remove();
+        allItems.forEach((el) => {
+          el.classList.remove('queue-drag-placeholder', 'queue-sibling-shift');
+          el.style.transform = '';
+        });
+        if (toIdx !== fromIdx && fromIdx > currentIndex && toIdx > currentIndex && toIdx < queue.length) {
+          moveQueueItem(fromIdx, toIdx);
+        } else {
+          item.classList.remove('queue-jelly-settle');
+          void item.offsetWidth;
+          item.classList.add('queue-jelly-settle');
+          setTimeout(() => item.classList.remove('queue-jelly-settle'), 380);
+        }
+      }, 175);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  });
+}
+
+function renderQueue(opts = {}) {
   const upcoming = queue.slice(currentIndex + 1);
   const qHead = document.querySelector('.queue .section-heading');
   if (qHead) {
@@ -412,12 +640,14 @@ function renderQueue() {
     }
   }
 
+  queueList.classList.toggle('no-queue-enter', Boolean(opts.skipEnter));
+
   queueList.innerHTML = upcoming.map((track, offset) => {
     const index = currentIndex + 1 + offset;
     const art = safeArtwork(track.artwork) || '../assets/mintpy-logo.png';
     return `
-      <div class="queue-item" draggable="true" data-queue-index="${index}" style="--row-i:${Math.min(offset, 12)}">
-        <img src="${art}" alt="">
+      <div class="queue-item" data-queue-index="${index}" style="--row-i:${Math.min(offset, 12)}">
+        <img src="${art}" alt="" draggable="false">
         <div class="qi-info">
           <div class="qi-ttl">${escHtml(track.title)}</div>
           <div class="qi-art">${escHtml(track.artist)}</div>
@@ -430,7 +660,18 @@ function renderQueue() {
       </div>`;
   }).join('') || `<div class="muted" style="padding:20px;text-align:center;">${tr('queue_empty')}</div>`;
 
+  if (Number.isInteger(opts.settledIndex)) {
+    const settledEl = queueList.querySelector(`.queue-item[data-queue-index="${opts.settledIndex}"]`);
+    if (settledEl) {
+      settledEl.classList.add('queue-jelly-settle');
+      setTimeout(() => settledEl.classList.remove('queue-jelly-settle'), 380);
+    }
+  }
+
   queueList.onclick = (event) => {
+    if (queueList._suppressClickUntil && Date.now() < queueList._suppressClickUntil) {
+      return;
+    }
     const button = event.target.closest('[data-queue-action]');
     if (button) {
       const index = Number(button.closest('.queue-item').dataset.queueIndex);
@@ -443,51 +684,7 @@ function renderQueue() {
     if (item) playTrackFromQueue(Number(item.dataset.queueIndex));
   };
 
-  queueList.ondragstart = (e) => {
-    const item = e.target.closest('.queue-item');
-    if (!item) return;
-    _dragQueueIndex = Number(item.dataset.queueIndex);
-    item.classList.add('dragging');
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
-      try { e.dataTransfer.setData('text/plain', String(_dragQueueIndex)); } catch (_) {}
-    }
-  };
-
-  queueList.ondragover = (e) => {
-    if (_dragQueueIndex === null) return;
-    const item = e.target.closest('.queue-item');
-    if (!item) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    queueList.querySelectorAll('.queue-item.drag-over').forEach((el) => {
-      if (el !== item) el.classList.remove('drag-over');
-    });
-    item.classList.add('drag-over');
-  };
-
-  queueList.ondragleave = (e) => {
-    const item = e.target.closest('.queue-item');
-    if (item) item.classList.remove('drag-over');
-  };
-
-  queueList.ondrop = (e) => {
-    if (_dragQueueIndex === null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const item = e.target.closest('.queue-item');
-    queueList.querySelectorAll('.queue-item').forEach((el) => el.classList.remove('drag-over', 'dragging'));
-    const fromIdx = _dragQueueIndex;
-    _dragQueueIndex = null;
-    if (!item) return;
-    const toIdx = Number(item.dataset.queueIndex);
-    moveQueueItem(fromIdx, toIdx);
-  };
-
-  queueList.ondragend = () => {
-    _dragQueueIndex = null;
-    queueList.querySelectorAll('.queue-item').forEach((el) => el.classList.remove('drag-over', 'dragging'));
-  };
+  bindQueueJellyDrag();
 }
 
 function playTrackFromQueue(idx) { playTrack(queue[idx], idx); }
@@ -602,7 +799,7 @@ function initDragAndDrop() {
         importedTracks = await bridge.importDroppedFiles(paths);
       }
       if (importedTracks && importedTracks.length > 0) {
-        showToast(`Добавлено ${importedTracks.length} треков ✨`, 'success');
+        showToast(`Добавлено ${importedTracks.length} треков`, 'success');
         queue.push(...importedTracks);
         persistPlaybackQueue();
         if (!currentTrack || audio.paused) {

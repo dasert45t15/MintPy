@@ -174,12 +174,12 @@ body::before {
 /* Katana on Titlebar */
 :root[data-style="zen"] .katana-header {
   display: block;
-  height: 38px;
-  top: 9px;
-  width: min(44vw, 620px);
+  height: 44px;
+  top: 5px;
+  width: min(46vw, 640px);
   opacity: 1;
   background: url("../../assets/themes/zen-katana.png") center/contain no-repeat;
-  filter: drop-shadow(0 2px 5px rgba(0,0,0,0.18));
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.42));
 }
 
 /* Zen Sand Garden Vinyl */

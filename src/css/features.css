@@ -15,7 +15,7 @@
   padding: 6px 10px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.2);
-  transition: all 0.25s ease;
+  transition: opacity 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
 /* ================================================== */
@@ -37,7 +37,7 @@
   color: var(--muted);
   background: transparent;
   border: 1px solid transparent;
-  transition: all 0.2s ease;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .bar-tools .icon-btn:hover {
@@ -163,7 +163,7 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: all 0.2s ease;
+  transition: color 0.16s ease, background-color 0.16s ease;
 }
 
 .lyrics-close-btn:hover {
@@ -174,6 +174,7 @@
 .lyrics-scroll-area {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 40px 32px;
   scroll-behavior: smooth;
   mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%);
@@ -198,7 +199,7 @@
   padding: 10px 20px;
   border-radius: 12px;
   cursor: pointer;
-  transition: all 0.28s cubic-bezier(0.2, 0.9, 0.4, 1);
+  transition: transform 0.26s var(--ease-out), opacity 0.24s ease, color 0.24s ease, background-color 0.2s ease, text-shadow 0.26s ease;
   max-width: 650px;
   line-height: 1.5;
 }
@@ -314,7 +315,7 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .sleep-opt:hover {
@@ -589,7 +590,7 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .eq10-preset-chip:hover {
@@ -779,7 +780,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .lib-tab-btn:hover {
@@ -819,7 +820,7 @@
   color: var(--muted);
   font-size: 11px;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: border-color 0.16s ease, color 0.16s ease;
 }
 
 .queue-clear-chip:hover {
@@ -827,16 +828,145 @@
   border-color: var(--red);
 }
 
-.queue-item[draggable="true"] {
+.queue-item {
   cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
 }
 
-.queue-item.dragging {
-  opacity: 0.42;
+.queue-item.queue-sibling-shift {
+  transition: transform 0.24s cubic-bezier(0.22, 1.28, 0.36, 1), background-color 0.18s ease;
 }
 
-.queue-item.drag-over {
-  border-top: 2px solid var(--red);
+.queue-item.queue-drag-placeholder {
+  opacity: 0.16;
+  border: 1px dashed var(--line);
+  background: transparent;
+  pointer-events: none;
+}
+
+.queue-item.queue-drag-ghost {
+  position: fixed;
+  z-index: 9996;
+  pointer-events: none;
+  margin: 0;
+  will-change: transform;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--red) 48%, var(--line));
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45), 0 0 20px var(--red-soft);
+  backdrop-filter: blur(16px);
+  animation: none;
+}
+
+body.queue-jelly-dragging,
+body.queue-jelly-dragging * {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* ==================== ISLAND STYLE SWITCHER CARDS ==================== */
+.island-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.island-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ios-convex-border);
+  background: var(--ios-btn-convex);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.16s var(--ease-out), border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.island-style-card:hover {
+  background: var(--ios-btn-hover);
+  transform: translateY(-1px);
+}
+
+.island-style-card.active {
+  border-color: var(--red);
+  background: var(--red-soft);
+  box-shadow: 0 4px 16px var(--red-soft);
+}
+
+.island-style-card strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.island-style-card > span:last-child {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.island-style-preview {
+  position: relative;
+  width: 100%;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(14, 16, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  margin-bottom: 2px;
+}
+
+.island-style-preview.cinema {
+  padding-left: 42px;
+}
+
+.island-style-preview .isp-art {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44%;
+  background: linear-gradient(125deg, #c93948 0%, #3d2129 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 50%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 50%, transparent 100%);
+}
+
+.island-style-preview .isp-disc {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background:
+    radial-gradient(circle at center, var(--red) 0 4px, #121419 4px 12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.island-style-preview .isp-lines {
+  flex: 1;
+  height: 9px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0 3px, transparent 3px 6px, rgba(255, 255, 255, 0.3) 6px 9px);
+}
+
+.island-style-preview .isp-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--red);
+  flex-shrink: 0;
+}
+
+.island-style-preview .isp-pill {
+  width: 22px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--red);
+  flex-shrink: 0;
 }
 
 /* ================================================== */

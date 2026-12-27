@@ -74,6 +74,7 @@ nlohmann::json DataStore::default_settings() {
       {"miniAutoHide", true},
       {"miniHideInFullscreen", false},
       {"miniWallpaperMode", "sync"},
+      {"miniIslandStyle", "cinema"},
       {"miniWallpaperId", ""},
       {"miniWallpaperPath", ""},
       {"autostartEnabled", false},
@@ -112,6 +113,7 @@ nlohmann::json DataStore::normalize_settings(const nlohmann::json& raw) {
     else if (k == "uiNavColor" && v.is_string() && is_valid_hex_color(v.get<std::string>())) res[k] = v;
     else if (k == "miniDockEdge" && v.is_string() && (v == "top" || v == "left" || v == "right")) res[k] = v;
     else if (k == "miniWallpaperMode" && v.is_string() && (v == "sync" || v == "custom" || v == "theme")) res[k] = v;
+    else if (k == "miniIslandStyle" && v.is_string() && (v == "cinema" || v == "vinyl")) res[k] = v;
     else if (k == "autostartMode" && v.is_string() && (v == "normal" || v == "mini" || v == "tray")) res[k] = v;
     else if (k == "eqBands" && v.is_object()) {
       res[k] = {
@@ -463,6 +465,39 @@ nlohmann::json DataStore::add_imported_playlist(const std::string& name, const n
   data_["playlists"].push_back(pl);
   mark_dirty();
   return {{"id", id}, {"name", name}, {"trackCount", tracks.size()}};
+}
+
+bool DataStore::update_resolved_track(const std::string& old_id, const std::string& new_id, double duration, const std::string& artwork) {
+  if (old_id.empty() || new_id.empty() || old_id == new_id) return false;
+  auto is_generic_spotify_cover = [](const std::string& u) {
+    return u.find("scdn.co/") != std::string::npos || u.find("spotifycdn.com/") != std::string::npos;
+  };
+  auto patch_array = [&](nlohmann::json& arr) -> bool {
+    if (!arr.is_array()) return false;
+    bool changed = false;
+    for (auto& t : arr) {
+      if (!t.is_object() || t.value("id", "") != old_id) continue;
+      t["id"] = new_id;
+      if (duration > 0 && t.value("duration", 0.0) <= 0.0) t["duration"] = duration;
+      std::string cur_art = t.value("artwork", "");
+      if (!artwork.empty() && (cur_art.empty() || is_generic_spotify_cover(cur_art))) {
+        t["artwork"] = artwork;
+      }
+      changed = true;
+    }
+    return changed;
+  };
+
+  std::lock_guard lk(mutex_);
+  bool any_changed = false;
+  if (data_.contains("playlists") && data_["playlists"].is_array()) {
+    for (auto& p : data_["playlists"]) {
+      if (p.is_object() && p.contains("tracks") && patch_array(p["tracks"])) any_changed = true;
+    }
+  }
+  if (data_.contains("favorites") && patch_array(data_["favorites"])) any_changed = true;
+  if (any_changed) mark_dirty();
+  return any_changed;
 }
 
 nlohmann::json DataStore::get_playback_state() {

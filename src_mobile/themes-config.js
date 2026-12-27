@@ -5,15 +5,15 @@
   'use strict';
 
   const THEME_LIST = [
-    { id: 'zen', name: 'Zen', emoji: '🎋' },
-    { id: 'lofi', name: 'Lo-Fi', emoji: '☕' },
-    { id: 'synthwave', name: 'Synthwave', emoji: '🌆' },
-    { id: 'ocean', name: 'Ocean', emoji: '🌊' },
-    { id: 'forest', name: 'Forest', emoji: '🌲' },
-    { id: 'aurora', name: 'Aurora', emoji: '✨' },
-    { id: 'sakura', name: 'Sakura Night', emoji: '🌸' },
-    { id: 'midnight', name: 'Midnight Gold', emoji: '🌙' },
-    { id: 'cyber', name: 'Cyberpunk', emoji: '⚡' }
+    { id: 'zen', name: 'Zen', emoji: '' },
+    { id: 'lofi', name: 'Lo-Fi', emoji: '' },
+    { id: 'synthwave', name: 'Synthwave', emoji: '' },
+    { id: 'ocean', name: 'Ocean', emoji: '' },
+    { id: 'forest', name: 'Forest', emoji: '' },
+    { id: 'aurora', name: 'Aurora', emoji: '' },
+    { id: 'sakura', name: 'Sakura Night', emoji: '' },
+    { id: 'midnight', name: 'Midnight Gold', emoji: '' },
+    { id: 'cyber', name: 'Cyberpunk', emoji: '' }
   ];
 
   const EQ_PRESETS = [

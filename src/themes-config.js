@@ -5,12 +5,12 @@
   'use strict';
 
   const STYLE_ACCENTS = {
-    zen: { accent: '#4ade80', glow: 'rgba(74, 222, 128, 0.25)', icon: '🎋', label: 'Zen (Сад камней)' },
-    lofi: { accent: '#f59e0b', glow: 'rgba(245, 158, 11, 0.25)', icon: '☕', label: 'Lo-Fi (Уютный кофе)' },
-    synthwave: { accent: '#ec4899', glow: 'rgba(236, 72, 153, 0.25)', icon: '🌆', label: 'Synthwave (Ретро-закат)' },
-    ocean: { accent: '#38bdf8', glow: 'rgba(56, 189, 248, 0.25)', icon: '🌊', label: 'Ocean (Морские глубины)' },
-    forest: { accent: '#22c55e', glow: 'rgba(34, 197, 94, 0.25)', icon: '🌲', label: 'Forest (Ночной лес)' },
-    aurora: { accent: '#a855f7', glow: 'rgba(168, 85, 247, 0.25)', icon: '✨', label: 'Aurora (Северное сияние)' }
+    zen: { accent: '#4ade80', glow: 'rgba(74, 222, 128, 0.25)', icon: '', label: 'Zen (Сад камней)' },
+    lofi: { accent: '#f59e0b', glow: 'rgba(245, 158, 11, 0.25)', icon: '', label: 'Lo-Fi (Уютный кофе)' },
+    synthwave: { accent: '#ec4899', glow: 'rgba(236, 72, 153, 0.25)', icon: '', label: 'Synthwave (Ретро-закат)' },
+    ocean: { accent: '#38bdf8', glow: 'rgba(56, 189, 248, 0.25)', icon: '', label: 'Ocean (Морские глубины)' },
+    forest: { accent: '#22c55e', glow: 'rgba(34, 197, 94, 0.25)', icon: '', label: 'Forest (Ночной лес)' },
+    aurora: { accent: '#a855f7', glow: 'rgba(168, 85, 247, 0.25)', icon: '', label: 'Aurora (Северное сияние)' }
   };
 
   const STYLE_PHRASES = {

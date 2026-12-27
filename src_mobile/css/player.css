@@ -153,6 +153,9 @@
   font-family: var(--font-serif);
   font-size: 18px;
   font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -287,6 +290,10 @@
 .home-play-btn .ico {
   width: 26px;
   height: 26px;
+}
+
+.home-play-btn:not(.playing) .ico {
+  transform: translateX(1.5px);
 }
 
 /* Secondary Actions (Lyrics, Queue, Add) */
@@ -507,11 +514,11 @@
   flex-direction: column;
   gap: 10px;
   box-shadow: 0 -10px 35px rgba(0, 0, 0, 0.55);
-  animation: sheet-slide-up 0.3s var(--ease-smooth) backwards;
+  animation: sheet-slide-up 0.3s var(--ease-drawer) backwards;
 }
 
 .queue-sheet-overlay.closing .queue-sheet {
-  animation: m-sheet-down 0.2s var(--ease-smooth) forwards;
+  animation: m-sheet-down 0.2s var(--ease-drawer) forwards;
 }
 
 @keyframes sheet-slide-up {
@@ -557,6 +564,7 @@
 .queue-list {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
@@ -747,7 +755,7 @@
   text-overflow: ellipsis;
 }
 
-.mobile-wave-dislike {
+.mobile-wave-act-btn {
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -759,4 +767,277 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mobile-wave-act-btn:active {
+  background: var(--surface-hover);
+  color: var(--text-main);
+}
+
+/* ==================== PLAYLIST PICKER & CREATE SHEETS ==================== */
+.pl-sheet {
+  max-height: 80vh;
+}
+
+.pl-sheet-body {
+  padding: 14px 16px calc(16px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pl-sheet-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.pl-confirm-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.pl-sheet-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.pl-sheet-btn-ghost {
+  flex: 1;
+  height: 42px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.pl-sheet-btn-ghost .ico {
+  width: 15px;
+  height: 15px;
+}
+
+.pl-sheet-btn-primary {
+  flex: 1;
+  height: 42px;
+  border-radius: 14px;
+  border: none;
+  background: var(--accent);
+  color: #111315;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 16px;
+}
+
+.pl-sheet-btn-primary.danger {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.pl-picker-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 16px 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+}
+
+.pl-picker-track-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.pl-picker-track-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pl-picker-track-ttl {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-picker-track-arttxt {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-pick-list {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pl-pick-empty {
+  text-align: center;
+  padding: 16px 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.pl-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.2s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.pl-pick-row:active {
+  transform: scale(0.97);
+  background: var(--surface-hover);
+}
+
+.pl-pick-row.pl-pick-added {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 18px var(--accent-glow);
+  transform: scale(1.015);
+}
+
+.pl-pick-thumb-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.pl-pick-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  outline: 1px solid oklch(1 0 0 / 0.1);
+  outline-offset: -1px;
+}
+
+:root[data-theme="light"] .pl-pick-thumb {
+  outline-color: oklch(0 0 0 / 0.1);
+}
+
+.pl-pick-ico {
+  color: var(--accent);
+  display: flex;
+}
+
+.pl-pick-ico .ico {
+  width: 18px;
+  height: 18px;
+}
+
+.pl-pick-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pl-pick-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-pick-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-pick-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-hover);
+  color: var(--text-main);
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.22s var(--ease-spring), background 0.22s ease, color 0.22s ease;
+}
+
+.pl-pick-row.pl-pick-has .pl-pick-badge {
+  color: var(--accent);
+}
+
+.pl-pick-row.pl-pick-added .pl-pick-badge {
+  background: var(--accent);
+  color: #111315;
+  transform: scale(1.16);
+}
+
+.pl-picker-footer {
+  padding: 10px 16px calc(14px + var(--safe-bottom));
+  border-top: 1px solid var(--border);
+}
+
+.pl-toggle-inline-btn {
+  width: 100%;
+}
+
+.pl-inline-create {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.pl-inline-create .pl-sheet-input {
+  flex: 1;
+  height: 42px;
+}
+
+.pl-inline-create .pl-sheet-btn-primary {
+  flex: 0 0 auto;
+}
+
+.pl-fly-thumb {
+  position: fixed;
+  z-index: 2500;
+  border-radius: 10px;
+  object-fit: cover;
+  pointer-events: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease;
 }

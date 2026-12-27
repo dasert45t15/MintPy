@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D4?style=flat-square&logo=windows)](../../releases)
 [![Desktop](https://img.shields.io/badge/Desktop-C%2B%2B20%20%2B%20WebView2-00599C?style=flat-square&logo=cplusplus)](native/CMakeLists.txt)
 [![Android](https://img.shields.io/badge/Android-Java%20Service%20%2B%20IndexedDB-3DDC84?style=flat-square&logo=android)](android/AndroidManifest.xml)
-[![Version](https://img.shields.io/badge/version-6.2.4-emerald?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/version-6.3.0-emerald?style=flat-square)](../../releases)
 [![License](https://img.shields.io/badge/license-Non--Commercial-orange?style=flat-square)](LICENSE)
 
 [Скачать релиз](../../releases) · [Возможности](#возможности) · [Архитектура проекта](#архитектура-и-структура-проекта) · [Сборка и тесты](#разработка-и-сборка)
@@ -18,7 +18,7 @@
 
 ---
 
-**MintPy v6.2.4** — лёгкий модульный аудиоплеер с нулевыми внешними `npm`-зависимостями: нативный клиент для Windows (`~5.3 МБ` C++20 + WebView2) и приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService`, офлайн-кэшем и `IndexedDB`). Объединяет локальную фонотеку, музыкальный поиск и волну похожих треков YouTube Music без мусорных роликов, импорт плейлистов, Wi-Fi QR-синхронизацию, 10-полосный Hi-Fi эквалайзер, плавающий Dynamic Island и живые видео/WebGL-обои.
+**MintPy v6.3.0** — лёгкий модульный аудиоплеер с нулевыми внешними `npm`-зависимостями: нативный клиент для Windows (`~5.3 МБ` C++20 + WebView2) и приложение для Android (`~2.5 МБ` APK с фоновым `PlaybackService`, офлайн-кэшем и `IndexedDB`). Объединяет локальную фонотеку, музыкальный поиск и волну похожих треков YouTube Music без мусорных роликов, импорт плейлистов, Wi-Fi QR-синхронизацию, 10-полосный Hi-Fi эквалайзер, плавающий Dynamic Island и живые видео/WebGL-обои.
 
 ---
 
@@ -35,7 +35,7 @@
 - **Коллекционные виниловые диски (`1024×1024`)**: уникальная пластинка для каждой темы с регулировкой прозрачности (`0–100%`) на главном экране.
 - **Живые WebGL-обои и галерея своих фонов**: шейдеры `wallpaper-shader.js`, аппаратное воспроизведение загруженных видео/фото-обоев (`.mp4`, `.webm`, `.jpg`, `.png`, `.webp`, `.gif`) с мини-превью — пользовательские видео продолжают работать независимо от тумблера погодных/световых эффектов.
 - **Читаемость поверх видео-обоев**: 3 уровня выделения кнопок интерфейса, выбор шрифта и настраиваемый цвет текста.
-- **Плавающий Dynamic Island («Мини-островок»)** на ПК: Always-on-Top с VSync-морфингом (`DwmFlush`), стыковка к верхнему или боковым краям, реальный FFT-визуализатор, бегущая строка, опциональное скрытие в полноэкранных играх/видео, глобальная горячая клавиша (`Alt+I`) и автозапуск с Windows (обычное окно / `--start-mini` / `--start-tray`).
+- **Плавающий Dynamic Island («Мини-островок»)** на ПК: 2 сменных стиля (**Cinema** и **Vinyl Deck**) с точной OS-обрезкой `SetWindowRgn`, кастомными фото/видео-обоями и адаптивной палитрой FFT-визуализатора, физическими portal/spring переходами, **120fps jelly-перетаскиванием** к верхнему или боковым краям, бегущей строкой, скрытием в полноэкранных играх/видео, глобальной горячей клавишей (`Alt+I`) и автозапуском с Windows (обычное окно / `--start-mini` / `--start-tray`).
 - **Дополнительно**: тактильные анимации (`ui-fx.js`), Discord Rich Presence, караоке-тексты `LRCLIB`, 5 слоёв звуков природы, таймер сна и двуязычный интерфейс (`RU` / `EN`).
 
 ---
@@ -45,8 +45,8 @@
 Готовые сборки на странице [Releases](../../releases):
 
 - **`MintPy-Setup.exe`** — компактный установщик Windows x64.
-- **`MintPy-Portable-v6.2.4-win64.zip`** — портативная версия для Windows x64 без установки.
-- **`MintPy-v6.2.4.apk`** — подписанный APK для Android 7.0+ (схемы подписи `v2/v3`).
+- **`MintPy-Portable-v6.3.0-win64.zip`** — портативная версия для Windows x64 без установки.
+- **`MintPy-v6.3.0.apk`** — подписанный APK для Android 7.0+ (схемы подписи `v2/v3`).
 
 > [!NOTE]
 > **Про предупреждение Windows SmartScreen при первом запуске**
@@ -111,8 +111,8 @@ npm test
 
 # Сборка отдельных платформ
 npm run build:native      # -> releases/MintPy-Native.exe
-npm run build:installer   # -> releases/MintPy-Setup.exe + releases/MintPy-Portable-v6.2.4-win64.zip
-npm run build:apk         # -> releases/MintPy-v6.2.4.apk
+npm run build:installer   # -> releases/MintPy-Setup.exe + releases/MintPy-Portable-v6.3.0-win64.zip
+npm run build:apk         # -> releases/MintPy-v6.3.0.apk
 
 # Полная проверка и сборка всех релизов одной командой
 npm run build:all

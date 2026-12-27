@@ -93,6 +93,7 @@ struct AppState {
   HMODULE wv_loader_mod = nullptr;
 
   std::unique_ptr<mintpy::MiniIslandController> island;
+  double user_opacity = 1.0;
   bool start_in_mini = false;
   bool mute_hotkey_registered = false;
   bool island_hotkey_registered = false;
@@ -247,6 +248,7 @@ void apply_native_window_frame(HWND hwnd);
 void apply_window_opacity(double v) {
   if (!g_app || !g_app->hwnd) return;
   double clamped = std::clamp(v, 0.05, 1.0);
+  g_app->user_opacity = clamped;
   LONG_PTR ex = GetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE);
   if (clamped < 0.999) {
     if (!(ex & WS_EX_LAYERED)) SetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
@@ -254,6 +256,19 @@ void apply_window_opacity(double v) {
   } else if (ex & WS_EX_LAYERED) {
     SetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
   }
+}
+
+void apply_transition_alpha(double factor) {
+  if (!g_app || !g_app->hwnd) return;
+  double f = std::clamp(factor, 0.0, 1.0);
+  if (f >= 0.999) {
+    apply_window_opacity(g_app->user_opacity);
+    return;
+  }
+  LONG_PTR ex = GetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE);
+  if (!(ex & WS_EX_LAYERED)) SetWindowLongPtrW(g_app->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+  BYTE alpha = static_cast<BYTE>(std::lround(std::clamp(f * g_app->user_opacity, 0.0, 1.0) * 255.0));
+  SetLayeredWindowAttributes(g_app->hwnd, 0, alpha, LWA_ALPHA);
 }
 
 nlohmann::json read_autostart_state() {
@@ -510,14 +525,16 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
 
     if (op == "window:set-mini-mode") {
       bool enable = args.value("isMini", false);
-      bool hasCfg = args.contains("edge") || args.contains("yRatio") || args.contains("autoHide") || args.contains("hideInFullscreen");
+      bool hasCfg = args.contains("edge") || args.contains("yRatio") || args.contains("autoHide") ||
+                    args.contains("hideInFullscreen") || args.contains("islandStyle");
       std::string edge = mintpy::jstr(args, "edge", "top");
       double y_ratio = mintpy::jnum(args, "yRatio", 0.35);
       bool auto_hide = args.value("autoHide", true);
       bool hide_fs = args.value("hideInFullscreen", false);
-      run_on_ui([enable, hasCfg, edge, y_ratio, auto_hide, hide_fs]() {
+      std::string island_style = args.contains("islandStyle") ? mintpy::jstr(args, "islandStyle", "") : "";
+      run_on_ui([enable, hasCfg, edge, y_ratio, auto_hide, hide_fs, island_style]() {
         if (!g_app || !g_app->island) return;
-        if (hasCfg) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs);
+        if (hasCfg) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs, island_style);
         if (enable) g_app->island->enter_mini_mode();
         else g_app->island->exit_mini_mode();
       });
@@ -537,8 +554,9 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       double y_ratio = mintpy::jnum(args, "yRatio", 0.35);
       bool auto_hide = args.value("autoHide", true);
       bool hide_fs = args.value("hideInFullscreen", false);
-      run_on_ui([edge, y_ratio, auto_hide, hide_fs]() {
-        if (g_app && g_app->island) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs);
+      std::string island_style = args.contains("islandStyle") ? mintpy::jstr(args, "islandStyle", "") : "";
+      run_on_ui([edge, y_ratio, auto_hide, hide_fs, island_style]() {
+        if (g_app && g_app->island) g_app->island->configure(edge, y_ratio, auto_hide, hide_fs, island_style);
       });
       reply_ok(true);
       return;
@@ -548,6 +566,19 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
         if (g_app && g_app->island) g_app->island->cycle_dock_edge();
       });
       reply_ok(true);
+      return;
+    }
+    if (op == "window:island-drag-start") {
+      double grab_norm_x = mintpy::jnum(args, "grabNormX", 0.0);
+      run_on_ui([grab_norm_x]() {
+        if (g_app && g_app->island) g_app->island->start_jelly_drag(grab_norm_x);
+      });
+      return;
+    }
+    if (op == "window:island-drag-end") {
+      run_on_ui([]() {
+        if (g_app && g_app->island) g_app->island->end_jelly_drag();
+      });
       return;
     }
     if (op == "window:get-launch-mode") {
@@ -847,16 +878,37 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
     }
     if (op == "resolve-search-track") {
       auto t = args.contains("track") && args["track"].is_object() ? args["track"] : nlohmann::json::object();
-      spawn_worker([id, t]() {
+      std::vector<std::string> exclude_ids;
+      auto read_excludes = [&](const nlohmann::json& arr) {
+        if (!arr.is_array()) return;
+        for (const auto& el : arr) {
+          if (el.is_string() && !el.get<std::string>().empty()) exclude_ids.push_back(el.get<std::string>());
+        }
+      };
+      if (t.contains("excludeIds")) read_excludes(t["excludeIds"]);
+      if (args.contains("excludeIds")) read_excludes(args["excludeIds"]);
+
+      spawn_worker([id, t, exclude_ids = std::move(exclude_ids)]() {
+        std::string old_id = mintpy::jstr(t, "id", "");
         auto best = mintpy::HttpClient::resolve_search_track(
-            mintpy::jstr(t, "artist", ""), mintpy::jstr(t, "title", ""), mintpy::jnum(t, "duration", 0.0));
+            mintpy::jstr(t, "artist", ""), mintpy::jstr(t, "title", ""),
+            mintpy::jnum(t, "duration", 0.0), exclude_ids, g_app->ytdlp_path);
         if (best.is_object()) {
+          std::string resolved_id = mintpy::jstr(best, "id", "");
+          double resolved_dur = mintpy::jnum(best, "duration", mintpy::jnum(t, "duration", 0.0));
+          std::string resolved_art = mintpy::jstr(best, "artwork", mintpy::jstr(t, "artwork", ""));
+          const bool should_persist = (old_id.rfind("yt:ytsearch:", 0) == 0 || !exclude_ids.empty());
+          if (should_persist && resolved_id.rfind("yt:", 0) == 0 && resolved_id.size() == 14 && resolved_id != old_id) {
+            if (!g_app->shutting_down.load()) {
+              g_app->store->update_resolved_track(old_id, resolved_id, resolved_dur, resolved_art);
+            }
+          }
           post_json_to_js({{"id", id}, {"ok", true}, {"result", {
-              {"id", mintpy::jstr(best, "id", "")},
+              {"id", resolved_id},
               {"title", mintpy::jstr(t, "title", "")},
               {"artist", mintpy::jstr(t, "artist", "")},
-              {"duration", mintpy::jnum(best, "duration", mintpy::jnum(t, "duration", 0.0))},
-              {"artwork", mintpy::jstr(best, "artwork", mintpy::jstr(t, "artwork", ""))}
+              {"duration", resolved_dur},
+              {"artwork", resolved_art}
           }}});
         } else {
           post_json_to_js({{"id", id}, {"ok", true}, {"result", nullptr}});
@@ -991,7 +1043,7 @@ void init_webview2(HWND hwnd) {
       ctrl->get_CoreWebView2(&g_app->webview);
       if (!g_app->webview) return;
 
-      // Solid opaque background matching the Zen theme (no desktop blur or transparency bleed)
+      // Solid opaque background — exact pill/vinyl clipping in mini mode is handled by OS-level SetWindowRgn
       ComPtr<ICoreWebView2Controller2> ctrl2;
       if (SUCCEEDED(ctrl->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(ctrl2.GetAddressOf())))) {
         ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 18, 21, 20});
@@ -1177,9 +1229,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
     case WM_DISPLAYCHANGE:
       if (g_app && g_app->island && g_app->island->is_mini()) {
+        apply_native_window_frame(hwnd);
         g_app->island->ensure_topmost_if_needed(true);
       }
       break;
+
+    case WM_DWMCOMPOSITIONCHANGED:
+      if (g_app && g_app->island && g_app->island->is_mini()) {
+        apply_native_window_frame(hwnd);
+      }
+      return 0;
 
     case WM_HOTKEY:
       if (wParam == HK_GLOBAL_MUTE) emit_event("global-mute-triggered");
@@ -1255,17 +1314,55 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 }
 
 void apply_native_window_frame(HWND hwnd) {
+  bool mini_mode = (g_app && g_app->island && g_app->island->is_mini_frame());
+
   // Windows 11 Immersive Dark Mode (20 = DWMWA_USE_IMMERSIVE_DARK_MODE)
   BOOL dark = TRUE;
   DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
 
-  // Windows 11 Rounded Corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND)
-  DWORD corners = 2;
-  DwmSetWindowAttribute(hwnd, 33, &corners, sizeof(corners));
-
   // Suppress Windows 11 default outer border line (34 = DWMWA_BORDER_COLOR, 0xFFFFFFFE = DWMWA_COLOR_NONE)
   COLORREF no_border = 0xFFFFFFFE;
   DwmSetWindowAttribute(hwnd, 34, &no_border, sizeof(no_border));
+
+  MARGINS m{0, 0, 0, 0};
+  DwmExtendFrameIntoClientArea(hwnd, &m);
+
+  if (mini_mode) {
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    LONG_PTR next_style = (style & ~(WS_THICKFRAME | WS_CAPTION | WS_BORDER)) | WS_POPUP | WS_CLIPCHILDREN;
+    if (next_style != style) SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+
+    // Disable DWM rounding so exact SetWindowRgn pill / protruding vinyl geometry controls every pixel (1 = DWMWCP_DONOTROUND)
+    DWORD corners = 1;
+    DwmSetWindowAttribute(hwnd, 33, &corners, sizeof(corners));
+
+    if (g_app && g_app->wv_ctrl) {
+      ComPtr<ICoreWebView2Controller2> ctrl2;
+      if (SUCCEEDED(g_app->wv_ctrl->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(ctrl2.GetAddressOf())))) {
+        ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 18, 20, 26});
+      }
+    }
+  } else {
+    SetWindowRgn(hwnd, nullptr, TRUE);
+
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    LONG_PTR next_style = (style | WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN);
+    if (next_style != style) SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+
+    // Windows 11 Rounded Corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND)
+    DWORD corners = 2;
+    DwmSetWindowAttribute(hwnd, 33, &corners, sizeof(corners));
+
+    if (g_app && g_app->wv_ctrl) {
+      ComPtr<ICoreWebView2Controller2> ctrl2;
+      if (SUCCEEDED(g_app->wv_ctrl->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(ctrl2.GetAddressOf())))) {
+        ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 18, 21, 20});
+      }
+    }
+  }
+
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 }  // namespace
@@ -1383,11 +1480,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
       [](const std::string& ev, const nlohmann::json& payload) { emit_event(ev, payload); },
       [](HWND target_hwnd) { apply_native_window_frame(target_hwnd); },
       []() { update_window_geometry(); });
+  state.user_opacity = std::clamp(init_settings.value("opacity", 1.0), 0.05, 1.0);
+  state.island->set_alpha_fn([](double factor) { apply_transition_alpha(factor); });
   state.island->configure(
       init_settings.value("miniDockEdge", "top"),
       init_settings.value("miniDockYRatio", 0.35),
       init_settings.value("miniAutoHide", true),
-      init_settings.value("miniHideInFullscreen", false));
+      init_settings.value("miniHideInFullscreen", false),
+      init_settings.value("miniIslandStyle", "cinema"));
 
   // Native Windows 11 rounded corners and dark titlebar frame
   apply_native_window_frame(hwnd);

@@ -51,6 +51,7 @@ const previewSettings = {
   miniAutoHide: true,
   miniHideInFullscreen: false,
   miniWallpaperMode: 'sync',
+  miniIslandStyle: 'cinema',
   miniWallpaperId: '',
   miniWallpaperPath: '',
   autostartEnabled: false,
@@ -175,6 +176,9 @@ const bridge = window.api || {
   getMiniMode: async () => false,
   setIslandConfig: async () => true,
   cycleIslandDock: async () => true,
+  islandDragStart: () => {},
+  islandDragEnd: () => {},
+  onIslandJelly: () => () => {},
   onMiniModeChange: () => {},
   onMiniTransition: () => {},
   onIslandState: () => {}
@@ -404,7 +408,8 @@ async function toggleIslandMode() {
       edge: uiSettings.miniDockEdge || 'top',
       yRatio: typeof uiSettings.miniDockYRatio === 'number' ? uiSettings.miniDockYRatio : 0.35,
       autoHide: uiSettings.miniAutoHide !== false,
-      hideInFullscreen: uiSettings.miniHideInFullscreen === true
+      hideInFullscreen: uiSettings.miniHideInFullscreen === true,
+      islandStyle: uiSettings.miniIslandStyle === 'vinyl' ? 'vinyl' : 'cinema'
     });
   } catch (_) {}
 }
@@ -748,6 +753,20 @@ async function checkAndPreloadNextTrack() {
   const targetDeck = spareAudio;
   preloadPromise = (async () => {
     try {
+      if (nextTrackData.id && String(nextTrackData.id).startsWith('yt:ytsearch:') && bridge.resolveSearchTrack) {
+        try {
+          const res = await bridge.resolveSearchTrack(nextTrackData);
+          if (res && res.id) {
+            nextTrackData.id = res.id;
+            if (res.duration) nextTrackData.duration = res.duration;
+            const curArt = String(nextTrackData.artwork || '');
+            if (res.artwork && (!curArt || curArt.includes('scdn.co/') || curArt.includes('spotifycdn.com/'))) {
+              nextTrackData.artwork = res.artwork;
+            }
+            persistPlaybackQueue();
+          }
+        } catch (_) {}
+      }
       const url = await trackStreamUrl(nextTrackData);
       if (!url || preloadedTrack?.id !== nextTrackData.id) return;
       if (targetDeck.src !== url) {
@@ -894,7 +913,7 @@ function recordTrackPlay(track) {
 
 let trackReportedFinishId = '';
 
-async function playTrack(track, index, newQueue = null) {
+async function playTrack(track, index, newQueue = null, opts = {}) {
   if (currentTrack && track && currentTrack.id !== track.id && audio && Number.isFinite(audio.duration) && audio.duration >= 35 && audio.currentTime >= 1.5 && audio.currentTime < 15) {
     window.MintPyUtils?.recordTrackFeedback?.(currentTrack, 'skip');
   }
@@ -919,7 +938,10 @@ async function playTrack(track, index, newQueue = null) {
         if (resolved && resolved.id) {
           track.id = resolved.id;
           if (resolved.duration) track.duration = resolved.duration;
-          if (resolved.artwork && !track.artwork) track.artwork = resolved.artwork;
+          const curArt = String(track.artwork || '');
+          if (resolved.artwork && (!curArt || curArt.includes('scdn.co/') || curArt.includes('spotifycdn.com/'))) {
+            track.artwork = resolved.artwork;
+          }
           persistPlaybackQueue();
         }
       } catch (err) {
@@ -935,6 +957,22 @@ async function playTrack(track, index, newQueue = null) {
   } catch (error) {
     console.error('Play error:', error);
     if (error.name === 'AbortError') return;
+    if (!opts?.isMirrorRetry && track && track.title && track.source !== 'local' && bridge.resolveSearchTrack) {
+      const failedId = String(track.id || '').startsWith('yt:') ? String(track.id) : '';
+      try {
+        const mirror = await bridge.resolveSearchTrack({ ...track, excludeIds: failedId ? [failedId] : [] });
+        if (mirror && mirror.id && mirror.id !== failedId) {
+          track.id = mirror.id;
+          if (mirror.duration) track.duration = mirror.duration;
+          const curArt = String(track.artwork || '');
+          if (mirror.artwork && (!curArt || curArt.includes('scdn.co/') || curArt.includes('spotifycdn.com/'))) {
+            track.artwork = mirror.artwork;
+          }
+          persistPlaybackQueue();
+          return playTrack(track, index, null, { isMirrorRetry: true });
+        }
+      } catch (_) {}
+    }
     showError('Ошибка воспроизведения: ' + (track.title || 'unknown'));
     isPlaying = false;
     updateUI();
@@ -954,7 +992,10 @@ async function preResolveUpcomingTracks() {
           if (res && res.id) {
             t.id = res.id;
             if (res.duration) t.duration = res.duration;
-            if (res.artwork && !t.artwork) t.artwork = res.artwork;
+            const curArt = String(t.artwork || '');
+            if (res.artwork && (!curArt || curArt.includes('scdn.co/') || curArt.includes('spotifycdn.com/'))) {
+              t.artwork = res.artwork;
+            }
             persistPlaybackQueue();
           }
         } catch (_) {}
@@ -983,12 +1024,14 @@ function togglePlay() {
 
 function nextTrack() {
   if (!queue.length) return;
+  window.mintpyFX?.setTrackDirection?.(1);
   currentIndex = (currentIndex + 1) % queue.length;
   playTrack(queue[currentIndex], currentIndex);
 }
 
 function prevTrack() {
   if (!queue.length) return;
+  window.mintpyFX?.setTrackDirection?.(-1);
   currentIndex = (currentIndex - 1 + queue.length) % queue.length;
   playTrack(queue[currentIndex], currentIndex);
 }
@@ -1017,7 +1060,7 @@ function changeQueueItem(index, direction) {
   [queue[index], queue[target]] = [queue[target], queue[index]];
   invalidateStalePreload();
   persistPlaybackQueue();
-  renderQueue();
+  renderQueue({ skipEnter: true, settledIndex: target });
 }
 
 function moveQueueItem(fromIdx, toIdx) {
@@ -1028,7 +1071,7 @@ function moveQueueItem(fromIdx, toIdx) {
   queue.splice(toIdx, 0, moved);
   invalidateStalePreload();
   persistPlaybackQueue();
-  renderQueue();
+  renderQueue({ skipEnter: true, settledIndex: toIdx });
 }
 
 function removeQueueItem(index) {
@@ -1123,11 +1166,13 @@ function handleTrackEnded() {
     return;
   }
   if (repeatMode === 'all') {
+    window.mintpyFX?.setTrackDirection?.(1);
     currentIndex = (currentIndex + 1) % queue.length;
     playTrack(queue[currentIndex], currentIndex);
     return;
   }
   if (currentIndex + 1 < queue.length) {
+    window.mintpyFX?.setTrackDirection?.(1);
     currentIndex++;
     playTrack(queue[currentIndex], currentIndex);
     return;
@@ -1136,6 +1181,7 @@ function handleTrackEnded() {
     const prevLen = queue.length;
     maybeAutoQueueRecommended().then(() => {
       if (queue.length > prevLen) {
+        window.mintpyFX?.setTrackDirection?.(1);
         currentIndex = prevLen;
         playTrack(queue[currentIndex], currentIndex);
       } else {
@@ -1234,7 +1280,8 @@ function bindUI() {
       edge: uiSettings.miniDockEdge || 'top',
       yRatio: typeof uiSettings.miniDockYRatio === 'number' ? uiSettings.miniDockYRatio : 0.35,
       autoHide: uiSettings.miniAutoHide !== false,
-      hideInFullscreen: uiSettings.miniHideInFullscreen === true
+      hideInFullscreen: uiSettings.miniHideInFullscreen === true,
+      islandStyle: uiSettings.miniIslandStyle === 'vinyl' ? 'vinyl' : 'cinema'
     });
   }
   window.MintPyIsland?.init({
@@ -1294,6 +1341,10 @@ function renderView(view) {
   else if (view === 'playlists') res = renderPlaylists();
   else if (view === 'settings') res = renderSettings();
   else if (view.startsWith('playlist-')) res = renderPlaylistDetail(view.replace('playlist-', ''));
+  window.mintpyFX?.applyAdaptiveStagger?.(contentInner);
+  if (res && typeof res.then === 'function') {
+    res.then(() => window.mintpyFX?.applyAdaptiveStagger?.(contentInner)).catch(() => {});
+  }
   finish();
   return res;
 }

@@ -172,7 +172,49 @@
     }
   };
 
-  const yt = window.MintPyMobileYouTube.createYouTubeResolver(net);
+  function isGenericSpotifyCover(url) {
+    const s = String(url || '');
+    return s.includes('scdn.co/') || s.includes('spotifycdn.com/');
+  }
+
+  function persistResolvedTrack(oldId, resolved) {
+    if (!oldId || !resolved || !resolved.id || resolved.id === oldId) return;
+    const patchList = (arr) => {
+      if (!Array.isArray(arr)) return false;
+      let changed = false;
+      for (const t of arr) {
+        if (t && t.id === oldId) {
+          t.id = resolved.id;
+          if (resolved.duration && !t.duration) t.duration = resolved.duration;
+          if (resolved.artwork && (!t.artwork || isGenericSpotifyCover(t.artwork))) {
+            t.artwork = resolved.artwork;
+          }
+          changed = true;
+        }
+      }
+      return changed;
+    };
+
+    Store.getAsync(KEYS.PLAYLISTS, []).then((pls) => {
+      let anyChanged = false;
+      for (const p of (pls || [])) {
+        if (patchList(p?.tracks)) anyChanged = true;
+      }
+      if (anyChanged) Store.set(KEYS.PLAYLISTS, pls);
+    }).catch(() => {});
+
+    Store.getAsync(KEYS.FAVORITES, []).then((favs) => {
+      if (patchList(favs)) Store.set(KEYS.FAVORITES, favs);
+    }).catch(() => {});
+
+    Store.getAsync(KEYS.QUEUE, { queue: [], currentIndex: -1 }).then((state) => {
+      if (state && patchList(state.queue)) Store.set(KEYS.QUEUE, state);
+    }).catch(() => {});
+  }
+
+  const yt = window.MintPyMobileYouTube.createYouTubeResolver(net, {
+    onTrackResolved: persistResolvedTrack
+  });
   const importer = window.MintPyMobileImporters.createPlaylistImporter(net);
 
   // --- Android Lockscreen & Notification MediaSession ---
@@ -312,8 +354,11 @@
     invalidateTrackStream: (trackId) => yt.invalidateStream(trackId),
 
     resolveSearchTrack: async (track) => {
-      const results = await yt.searchTracks(`${track.artist || ''} - ${track.title || ''}`);
-      return (results && results.length > 0) ? results[0] : track;
+      if (track && Array.isArray(track.excludeIds) && track.excludeIds.length && yt.findPlayableMirror) {
+        const mirror = await yt.findPlayableMirror(track, track.excludeIds);
+        return mirror ? mirror.track : null;
+      }
+      return yt.resolveSearchTrack(track);
     },
 
     isTrackOfflineSync: (trackId) => {

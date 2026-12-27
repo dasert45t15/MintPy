@@ -104,7 +104,7 @@
     updateBadge('');
     pausePlaybackForSleep();
     setTimeout(restoreAudioGain, 300);
-    if (window.showToast) window.showToast('Таймер сна сработал. Спокойной ночи 🌙', 'info');
+    if (window.showToast) window.showToast('Таймер сна сработал. Спокойной ночи.', 'info');
   }
 
   function onTrackEndedCheck() {
@@ -135,7 +135,7 @@
     menu.innerHTML = `
       <div class="sleep-popup">
         <header class="sleep-header">
-          <div class="sleep-title"><span>🌙</span><b>Таймер сна</b></div>
+          <div class="sleep-title"><b>Таймер сна</b></div>
           <button class="sleep-close-btn" id="sleepCloseBtn">&times;</button>
         </header>
         <div class="sleep-options">

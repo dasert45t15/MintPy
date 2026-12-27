@@ -159,7 +159,7 @@ async function maybeAutoQueueRecommended() {
 }
 
 async function playRecommendedMix() {
-  showToast('✨ ' + tr('rec_loading'), 'info');
+  showToast(tr('rec_loading'), 'info');
   const recs = await fetchSmartRecommendations(true, { context: 'wave', mode: window._waveMode || 'all', rotateSeeds: true });
   if (!recs || !recs.length) {
     showToast(tr('rec_empty'), 'info');
@@ -276,9 +276,11 @@ async function renderHomeRecommendations(forceRefresh = false, rotateSeeds = fal
           playNextTrack(track);
           return;
         }
+        window.mintpyFX?.setTrackDirection?.(0);
         playTrack(track, 0, [track, ...recs.filter((r) => r.id !== id)]);
       };
     });
+    window.mintpyFX?.applyAdaptiveStagger?.(grid, { selector: '.rec-card' });
   } catch (err) {
     console.warn('Render recommendations error:', err);
   }
@@ -296,6 +298,7 @@ function renderHome() {
             <img class="home-vinyl-label" src="${artwork}" alt="">
             <span class="home-vinyl-hole"></span>
           </div>
+          <img class="home-tonearm ${isPlaying ? 'playing' : ''}" src="../assets/themes/tonearm-3d.png" alt="" aria-hidden="true">
           <img class="home-cover" src="${artwork}" alt="${escHtml(currentTrack.title)}">
         </div>
         <div class="home-track-copy">
@@ -366,6 +369,7 @@ function syncHomePlayer() {
     return;
   }
   homePlayer.querySelector('.home-vinyl')?.classList.toggle('playing', isPlaying);
+  homePlayer.querySelector('.home-tonearm')?.classList.toggle('playing', isPlaying);
   updateTimelineUI();
 }
 
@@ -532,6 +536,7 @@ function renderLibraryTracks() {
           <span class="art">${tr('pl_tracks_count', { n: cnt })}</span>
         </div>
       </div>`).join('');
+    window.mintpyFX?.applyAdaptiveStagger?.(list, { selector: '.pl-row' });
     list.onclick = (e) => {
       const row = e.target.closest('[data-group-name]');
       if (!row) return;
@@ -732,6 +737,7 @@ async function renderPlaylists() {
       <span class="pl-icon">${icon('playlist')}</span>
       <div class="info"><span class="ttl">${escHtml(p.name)}</span><span class="art">${tr('pl_tracks_count', { n: p.trackCount })}</span></div>
     </div>`).join('');
+  window.mintpyFX?.applyAdaptiveStagger?.(list, { selector: '.pl-row' });
   list.onclick = (e) => {
     const row = e.target.closest('.pl-row');
     if (row) renderView('playlist-' + row.dataset.playlistId);
@@ -769,6 +775,7 @@ function showImportPlaylistModal() {
     status.textContent = tr('pl_modal_transferring');
     try {
       const pl = await bridge.importPlaylistFromUrl(url);
+      window.mintpyFX?.celebratePlaylistCreate?.(btn);
       status.style.color = 'var(--green)';
       status.textContent = `"${pl.name}" (${pl.trackCount})`;
       showToast(`"${pl.name}" (${pl.trackCount})`, 'success');
@@ -809,6 +816,7 @@ function showCreatePlaylist() {
     const name = inp.value.trim();
     if (!name) return;
     await bridge.createPlaylist(name);
+    window.mintpyFX?.celebratePlaylistCreate?.($('#plCreateBtn'));
     closeModalSmooth(overlay);
     setTimeout(() => renderPlaylists(), 160);
   };

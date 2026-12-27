@@ -119,9 +119,9 @@
   <div id="mintpy-dropzone-overlay" class="mintpy-dropzone-overlay hidden">
     <div class="dropzone-card">
       <div class="dropzone-glow"></div>
-      <div class="dropzone-icon">🎵</div>
+      <div class="dropzone-icon"><svg class="ico" style="width:42px;height:42px;"><use href="#ico-playlist"/></svg></div>
       <h3 class="dropzone-title">Бросьте треки или папки сюда</h3>
-      <p class="dropzone-subtitle">MintPy мгновенно добавит музыку в очередь и начнёт погружение ✨</p>
+      <p class="dropzone-subtitle">MintPy мгновенно добавит музыку в очередь и начнёт погружение</p>
       <div class="dropzone-tags">
         <span>MP3</span>
         <span>FLAC</span>
@@ -133,49 +133,83 @@
     </div>
   </div>
 
-  <!-- Mini-Player Floating Dynamic Island -->
+  <!-- Mini-Player Floating Dynamic Island (Single-Capsule GPU Morph: Cinema & Vinyl Deck) -->
   <div id="mini-player-widget" class="mini-player-widget island-edge-top island-expanded">
-    <div class="island-shell" id="islandShell">
-      <div class="island-ambient-glow" id="miniAmbientGlow"></div>
-      <div class="island-glass-tint"></div>
+    <div class="island-stage" id="islandStage">
 
-      <!-- Compact Peek Tab (shown when docked at screen edge) -->
-      <div class="island-peek-bar" id="islandPeekBar">
+      <!-- Vinyl Deck Protruding Turntable Stage (Vinyl style: smoothly morphs 44px <-> 110px) -->
+      <button type="button" class="island-vinyl-stage" id="miniVinylStage" title="Play / Pause" aria-label="Play / Pause">
+        <span class="island-vinyl-disc" aria-hidden="true">
+          <span class="island-vinyl-grooves"></span>
+          <span class="island-vinyl-sheen"></span>
+          <span class="island-vinyl-label">
+            <img id="miniCover" class="island-cover" crossorigin="anonymous" src="../assets/mintpy-logo.png" alt="Cover">
+          </span>
+          <span class="island-vinyl-spindle"></span>
+        </span>
+        <svg class="island-micro-tonearm" viewBox="0 0 48 86" fill="none" aria-hidden="true">
+          <circle cx="30" cy="12" r="7" fill="url(#mpArmPivot)" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+          <circle cx="30" cy="12" r="2.6" fill="#f8fafc"/>
+          <path d="M30 15 C30 34, 28 49, 13 69" stroke="url(#mpArmPipe)" stroke-width="3" stroke-linecap="round"/>
+          <rect x="6.5" y="65" width="10" height="7" rx="2" transform="rotate(-38 11.5 68.5)" fill="url(#mpArmHead)" stroke="rgba(255,255,255,0.38)" stroke-width="0.8"/>
+          <defs>
+            <linearGradient id="mpArmPivot" x1="23" y1="5" x2="37" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#e04352"/>
+              <stop offset="1" stop-color="#5c1119"/>
+            </linearGradient>
+            <linearGradient id="mpArmPipe" x1="30" y1="15" x2="13" y2="69" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#f79ca5"/>
+              <stop offset="0.45" stop-color="#cc3342"/>
+              <stop offset="1" stop-color="#701620"/>
+            </linearGradient>
+            <linearGradient id="mpArmHead" x1="6.5" y1="65" x2="16.5" y2="72" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#ff4d5e"/>
+              <stop offset="1" stop-color="#8b1b27"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </button>
+
+      <!-- Single Morphing Frosted Obsidian Capsule -->
+      <div class="island-glass-body" id="islandShell">
+        <div class="island-custom-wp" id="miniCustomWp" aria-hidden="true">
+          <img id="miniCustomWpImg" class="island-wp-media" crossorigin="anonymous" alt="">
+          <video id="miniCustomWpVid" class="island-wp-media" crossorigin="anonymous" muted loop playsinline preload="auto"></video>
+          <div class="island-wp-scrim"></div>
+        </div>
+        <div class="island-ambient-glow" id="miniAmbientGlow" aria-hidden="true"></div>
+        <div class="island-cinema-art" id="miniCinemaArt" aria-hidden="true"></div>
+        <button type="button" class="island-cinema-hit" id="miniCinemaHit" title="Play / Pause" aria-label="Play / Pause"></button>
+
         <span class="island-side-accent" aria-hidden="true"></span>
-        <div class="island-peek-art-wrap">
-          <img id="miniPeekCover" class="island-peek-art" src="../assets/mintpy-logo.png" alt="">
-        </div>
         <img class="island-peek-logo" src="../assets/mintpy-logo.png" alt="MintPy">
-        <span class="island-peek-title" id="miniPeekTitle">MintPy</span>
-        <div class="island-eq" id="miniPeekEq" aria-hidden="true">
-          <span class="bar bar-1"></span>
-          <span class="bar bar-2"></span>
-          <span class="bar bar-3"></span>
-          <span class="bar bar-4"></span>
-        </div>
-        <span class="island-peek-muted-ico" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-        </span>
-        <span class="island-peek-arrow" id="islandPeekArrow" aria-hidden="true">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
-        </span>
-        <div class="island-peek-progress" aria-hidden="true"><span id="miniPeekProgressFill"></span></div>
-      </div>
 
-      <!-- Expanded Dynamic Island Player -->
-      <div class="island-expanded-body" id="islandExpandedBody">
-        <div class="island-topbar">
-          <div class="island-brand">
-            <img class="island-brand-logo" src="../assets/mintpy-logo.png" alt="">
-            <span class="island-brand-name">MintPy</span>
-            <div class="island-eq" id="miniVisualizer" aria-hidden="true">
-              <span class="bar bar-1"></span>
-              <span class="bar bar-2"></span>
-              <span class="bar bar-3"></span>
-              <span class="bar bar-4"></span>
-            </div>
+        <!-- Compact Pill Overlay Layer -->
+        <div class="island-peek-layer">
+          <div class="island-wave" id="miniPeekEq" aria-hidden="true">
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
+            <span class="w-bar"></span>
           </div>
-          <div class="island-actions">
+          <span class="island-peek-muted-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </span>
+          <div class="island-peek-progress" aria-hidden="true"><span id="miniPeekProgressFill"></span></div>
+        </div>
+
+        <!-- Expanded Controls Overlay Layer -->
+        <div class="island-expanded-layer">
+          <div class="island-corner-actions">
             <button id="miniBtnDockCycle" class="island-btn" title="Переместить островок (верх / право / лево)" aria-label="Switch dock edge">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 8h8" stroke-width="2.4"/></svg>
             </button>
@@ -186,20 +220,24 @@
               <svg class="ico"><use href="#ico-close"/></svg>
             </button>
           </div>
-        </div>
 
-        <div class="island-main">
-          <button class="island-art-btn" id="miniTurntableStage" title="Play / Pause">
-            <img id="miniCover" class="island-cover" src="../assets/mintpy-logo.png" alt="Cover">
-            <span class="island-cover-ring" aria-hidden="true"></span>
-          </button>
-
-          <div class="island-meta-col">
-            <div class="island-title-row">
+          <div class="island-content">
+            <div class="island-meta">
               <div id="miniTitle" class="island-title">MintPy</div>
-              <span id="miniTime" class="island-time">0:00 / 0:00</span>
+              <div id="miniArtist" class="island-artist">Выберите трек для прослушивания</div>
             </div>
-            <div id="miniArtist" class="island-artist">Выберите трек для прослушивания</div>
+
+            <div class="island-scrub-group">
+              <div class="island-scrubber" id="miniProgressWrap">
+                <div class="island-scrubber-fill" id="miniProgressFill">
+                  <span class="island-scrubber-thumb" aria-hidden="true"></span>
+                </div>
+              </div>
+              <div class="island-time-row">
+                <span id="miniTimeCur" class="island-time">0:00</span>
+                <span id="miniTimeDur" class="island-time">0:00</span>
+              </div>
+            </div>
 
             <div class="island-controls">
               <button id="miniBtnPrev" class="island-ctrl" title="Предыдущий"><svg class="ico"><use href="#ico-prev"/></svg></button>
@@ -216,18 +254,16 @@
                   </svg>
                 </button>
                 <div class="island-vol-track" id="miniVolBar">
-                  <div class="island-vol-fill" id="miniVolFill"></div>
+                  <div class="island-vol-fill" id="miniVolFill">
+                    <span class="island-vol-thumb" aria-hidden="true"></span>
+                  </div>
                 </div>
-                <span id="miniVolVal" class="island-vol-val">80%</span>
               </div>
             </div>
           </div>
         </div>
-
-        <div class="island-scrubber" id="miniProgressWrap">
-          <div class="island-scrubber-fill" id="miniProgressFill"></div>
-        </div>
       </div>
+
     </div>
   </div>
 

@@ -350,3 +350,144 @@ test('rankWaveCandidates() excludes history/dislikes/duplicates, caps artist rep
   });
   assert.equal(familiarList[0].id, 'yt:fam44444444');
 });
+
+test('isMixOrCompilationQuery() and scoreSearchRelevance() route playlist/sleep mixes accurately', () => {
+  assert.equal(U.isMixOrCompilationQuery('плейлист для сна'), true);
+  assert.equal(U.isMixOrCompilationQuery('утренний плейлист'), true);
+  assert.equal(U.isMixOrCompilationQuery('slowed reverb mix'), true);
+  assert.equal(U.isMixOrCompilationQuery('The Weeknd Blinding Lights'), false);
+
+  assert.equal(U.isLikelyMusicTrack('ночной плейлист для сна', 'Channel', 2861, 'плейлист для сна'), true);
+  assert.equal(U.isLikelyMusicTrack('Утренний плейлист || вайб', 'Author', 1983, 'утренний плейлист'), true);
+
+  const exactRel = U.scoreSearchRelevance({ title: 'Утренний плейлист с вайбом', artist: 'Zen' }, 'утренний плейлист');
+  const looseRel = U.scoreSearchRelevance({ title: 'Четыре тридцать', artist: 'Random' }, 'утренний плейлист');
+  assert.equal(exactRel.isRelevant, true);
+  assert.equal(looseRel.isRelevant, false);
+  assert.ok(exactRel.score > looseRel.score);
+});
+
+test('rankWaveCandidates() rewards multi-seed consensus and avoids adjacent duplicate artists', () => {
+  const seed1 = {
+    reason: 'Seed 1',
+    tracks: [
+      { id: 'yt:aaa11111111', title: 'Alpha 1', artist: 'Artist Alpha', duration: 200 },
+      { id: 'yt:aaa22222222', title: 'Alpha 2', artist: 'Artist Alpha', duration: 205 },
+      { id: 'yt:bbb11111111', title: 'Beta 1', artist: 'Artist Beta', duration: 210 },
+      { id: 'yt:con99999999', title: 'Shared Pick', artist: 'Artist Gamma', duration: 195 }
+    ]
+  };
+  const seed2 = {
+    reason: 'Seed 2',
+    tracks: [
+      { id: 'yt:ddd11111111', title: 'Delta 1', artist: 'Artist Delta', duration: 215 },
+      { id: 'yt:con99999999', title: 'Shared Pick', artist: 'Artist Gamma', duration: 195 }
+    ]
+  };
+  const ranked = U.rankWaveCandidates([seed1, seed2], {
+    mode: 'all',
+    context: 'wave',
+    tasteProfile: { artists: {}, dislikedIds: [], dislikedSigs: [] },
+    maxResults: 5,
+    maxPerArtist: 2
+  });
+  // Consensus track from both seeds takes top rank
+  assert.equal(ranked[0].id, 'yt:con99999999');
+  // Artist Alpha's two tracks must not be placed back-to-back
+  for (let i = 1; i < ranked.length; i++) {
+    if (ranked[i - 1].artist === 'Artist Alpha') {
+      assert.notEqual(ranked[i].artist, 'Artist Alpha');
+    }
+  }
+});
+
+test('detectPlaylistProvider() parses Spotify URLs, URIs, short links, and Yandex UUID vs legacy links', () => {
+  const spPl = U.detectPlaylistProvider('https://open.spotify.com/intl-ru/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc');
+  assert.equal(spPl.provider, 'spotify');
+  assert.equal(spPl.spotifyType, 'playlist');
+  assert.equal(spPl.spotifyId, '37i9dQZF1DXcBWIGoYBM5M');
+  assert.equal(spPl.embedUrl, 'https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M');
+  assert.equal(spPl.needsResolve, false);
+
+  const spUser = U.detectPlaylistProvider('https://play.spotify.com/user/alice/playlist/12345abcde');
+  assert.equal(spUser.provider, 'spotify');
+  assert.equal(spUser.embedUrl, 'https://open.spotify.com/embed/playlist/12345abcde');
+
+  const spAlbum = U.detectPlaylistProvider('https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy');
+  assert.equal(spAlbum.spotifyType, 'album');
+  assert.equal(spAlbum.embedUrl, 'https://open.spotify.com/embed/album/4aawyAB9vmqN3uQ7FjRGTy');
+
+  const spTrack = U.detectPlaylistProvider('https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT');
+  assert.equal(spTrack.spotifyType, 'track');
+  assert.equal(spTrack.embedUrl, 'https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT');
+
+  const spUri = U.detectPlaylistProvider('spotify:playlist:37i9dQZF1DXcBWIGoYBM5M');
+  assert.equal(spUri.provider, 'spotify');
+  assert.equal(spUri.embedUrl, 'https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M');
+
+  const spLink = U.detectPlaylistProvider('https://spotify.link/xyz123');
+  assert.equal(spLink.provider, 'spotify');
+  assert.equal(spLink.needsResolve, true);
+
+  const spShort = U.detectPlaylistProvider('https://spoti.fi/abc987');
+  assert.equal(spShort.provider, 'spotify');
+  assert.equal(spShort.needsResolve, true);
+
+  const ymUuid = U.detectPlaylistProvider('https://music.yandex.ru/playlists/lk.123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(ymUuid.provider, 'yandex');
+  assert.equal(ymUuid.yandexUuid, 'lk.123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(ymUuid.yandexKind, '');
+
+  const ymLegacy = U.detectPlaylistProvider('https://music.yandex.ru/users/someuser/playlists/1000');
+  assert.equal(ymLegacy.provider, 'yandex');
+  assert.equal(ymLegacy.yandexUser, 'someuser');
+  assert.equal(ymLegacy.yandexKind, '1000');
+  assert.equal(ymLegacy.yandexUuid, '');
+});
+
+test('cleanImportedTrackQuery() strips NBSP, feat/remaster suffixes, and separates primary artist & bare title', () => {
+  const c1 = U.cleanImportedTrackQuery('KAROL G,\u00A0Judeline,\u00A0rusowsky', 'BbY WOW (feat. Someone) (2024 Remaster)');
+  assert.equal(c1.primaryArtist, 'KAROL G');
+  assert.equal(c1.cleanArtist, 'KAROL G, Judeline, rusowsky');
+  assert.equal(c1.bareTitle, 'BbY WOW');
+  assert.equal(c1.simpleQuery, 'KAROL G BbY WOW');
+
+  const c2 = U.cleanImportedTrackQuery('Король и Шут', 'Лесник (Remastered) - Live Edition');
+  assert.equal(c2.primaryArtist, 'Король и Шут');
+  assert.equal(c2.bareTitle, 'Лесник');
+  assert.equal(c2.simpleQuery, 'Король и Шут Лесник');
+});
+
+test('scoreImportedCandidate() matches Cyrillic case-insensitively, rewards exact duration, and penalizes covers/slowed', () => {
+  const orig = { title: 'Лесник', artist: 'Король и Шут - Topic', duration: 192 };
+  const slowed = { title: 'Лесник (slowed + reverb)', artist: 'Random Edits', duration: 245 };
+  const cover = { title: 'Лесник кавер на гитаре', artist: 'Cover Guy', duration: 190 };
+
+  const sOrig = U.scoreImportedCandidate(orig, 'король и шут', 'лесник', 191);
+  const sSlowed = U.scoreImportedCandidate(slowed, 'король и шут', 'лесник', 191);
+  const sCover = U.scoreImportedCandidate(cover, 'король и шут', 'лесник', 191);
+
+  assert.ok(sOrig > sSlowed, `expected ${sOrig} > ${sSlowed}`);
+  assert.ok(sOrig > sCover, `expected ${sOrig} > ${sCover}`);
+  assert.ok(sOrig > 100);
+});
+
+test('detectPlaylistProvider() extracts URLs/URIs from share text, /browse/VL..., and Yandex /track/', () => {
+  const sharedSp = U.detectPlaylistProvider('Послушай мой плейлист https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=123 — огонь!');
+  assert.equal(sharedSp.provider, 'spotify');
+  assert.equal(sharedSp.spotifyId, '37i9dQZF1DXcBWIGoYBM5M');
+
+  const sharedUri = U.detectPlaylistProvider('Track: spotify:track:4cOdK2wGLETKBW3PvgPWqT');
+  assert.equal(sharedUri.provider, 'spotify');
+  assert.equal(sharedUri.spotifyType, 'track');
+  assert.equal(sharedUri.embedUrl, 'https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT');
+
+  const ytmBrowse = U.detectPlaylistProvider('https://music.youtube.com/browse/VLPLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI');
+  assert.equal(ytmBrowse.provider, 'youtube');
+  assert.equal(ytmBrowse.listId, 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI');
+
+  const ymTrack = U.detectPlaylistProvider('https://music.yandex.ru/album/12345/track/67890');
+  assert.equal(ymTrack.provider, 'yandex');
+  assert.equal(ymTrack.yandexTrackId, '67890');
+  assert.equal(ymTrack.yandexAlbumId, '12345');
+});
