@@ -491,3 +491,28 @@ test('detectPlaylistProvider() extracts URLs/URIs from share text, /browse/VL...
   assert.equal(ymTrack.yandexTrackId, '67890');
   assert.equal(ymTrack.yandexAlbumId, '12345');
 });
+
+test('parseLrc() supports long-track [MM:SS] >= 60m and [HH:MM:SS.xx] timestamps', () => {
+  const parsed = U.parseLrc('[75:12.50] Long minute line\n[01:15:15.25] Hour format line\n[00:05.00] Intro');
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].time, 5);
+  assert.equal(parsed[1].time, 4512.5);
+  assert.equal(parsed[2].time, 4515.25);
+});
+
+test('parseYouTubeJson3Captions() merges fragmented ASR events across long durations', () => {
+  const mockJson3 = JSON.stringify({
+    events: [
+      { tStartMs: 0, segs: [{ utf8: 'Привет,' }, { utf8: ' это' }] },
+      { tStartMs: 600, segs: [{ utf8: 'длинный трек.' }] },
+      { tStartMs: 3600000, segs: [{ utf8: 'Прошёл целый час' }] },
+      { tStartMs: 3601000, segs: [{ utf8: 'и субтитры всё ещё синхронизированы!' }] }
+    ]
+  });
+  const lines = U.parseYouTubeJson3Captions(mockJson3);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].time, 0);
+  assert.equal(lines[0].text, 'Привет, это длинный трек.');
+  assert.equal(lines[1].time, 3600);
+  assert.equal(lines[1].text, 'Прошёл целый час и субтитры всё ещё синхронизированы!');
+});

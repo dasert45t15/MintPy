@@ -22,26 +22,38 @@ namespace mintpy {
 
 namespace {
 
-HINTERNET get_shared_session() {
-  static HINTERNET session = []() {
-    HINTERNET h = WinHttpOpen(
-        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME,
-        WINHTTP_NO_PROXY_BYPASS,
-        0);
-    if (h) {
+HINTERNET create_winhttp_session(bool for_stream) {
+  HINTERNET h = WinHttpOpen(
+      L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+      WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS,
+      0);
+  if (h) {
+    if (!for_stream) {
       DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
       WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
-      DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-      WinHttpSetOption(h, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+    }
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    WinHttpSetOption(h, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
 #ifdef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
+    // API calls may use HTTP/2; keep audio streaming on HTTP/1.1 for Zapret/DPI stability
+    if (!for_stream) {
       DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
       WinHttpSetOption(h, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
-#endif
     }
-    return h;
-  }();
+#endif
+  }
+  return h;
+}
+
+HINTERNET get_shared_session() {
+  static HINTERNET session = create_winhttp_session(false);
+  return session;
+}
+
+HINTERNET get_stream_session() {
+  static HINTERNET session = create_winhttp_session(true);
   return session;
 }
 
@@ -450,73 +462,83 @@ HttpResponse HttpClient::request(
     const std::map<std::string, std::string>& headers,
     int timeout_ms) {
   HttpResponse res;
-  HINTERNET hSession = get_shared_session();
-  if (!hSession) return res;
-
   auto parsed = parse_url(url);
   if (!parsed.valid) return res;
 
-  HINTERNET hConnect = WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0);
-  if (!hConnect) return res;
-
-  DWORD flags = parsed.https ? WINHTTP_FLAG_SECURE : 0;
   std::wstring wmethod = utf8_to_wide(method);
-  HINTERNET hRequest = WinHttpOpenRequest(hConnect, wmethod.c_str(), parsed.path_and_query.c_str(), nullptr,
-                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-  if (!hRequest) {
-    WinHttpCloseHandle(hConnect);
-    return res;
-  }
-
-  WinHttpSetTimeouts(hRequest, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
-
+  DWORD flags = parsed.https ? WINHTTP_FLAG_SECURE : 0;
   std::wstring hdrs;
   for (const auto& [k, v] : headers) {
     hdrs += utf8_to_wide(k) + L": " + utf8_to_wide(v) + L"\r\n";
   }
-  if (!hdrs.empty()) {
-    WinHttpAddRequestHeaders(hRequest, hdrs.c_str(), static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
-  }
 
-  BOOL sent = WinHttpSendRequest(
-      hRequest,
-      WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-      body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-      static_cast<DWORD>(body.size()),
-      static_cast<DWORD>(body.size()),
-      0);
+  for (int try_idx = 0; try_idx < 2; ++try_idx) {
+    bool owns_session = (try_idx > 0);
+    HINTERNET hSession = owns_session ? create_winhttp_session(false) : get_shared_session();
+    if (!hSession) continue;
 
-  if (sent && WinHttpReceiveResponse(hRequest, nullptr)) {
-    DWORD status = 0, statusSize = sizeof(status);
-    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
-    res.status = static_cast<int>(status);
-    res.headers = read_response_headers(hRequest);
-    DWORD url_len = 0;
-    WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, nullptr, &url_len);
-    if (GetLastError() == ERROR_INSUFFICIENT_BUFFER && url_len > 0) {
-      std::wstring wfinal(url_len / sizeof(wchar_t), L'\0');
-      if (WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, wfinal.data(), &url_len)) {
-        while (!wfinal.empty() && wfinal.back() == L'\0') wfinal.pop_back();
-        res.final_url = wide_to_utf8(wfinal);
+    HINTERNET hConnect = WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0);
+    if (!hConnect) {
+      if (owns_session) WinHttpCloseHandle(hSession);
+      continue;
+    }
+
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, wmethod.c_str(), parsed.path_and_query.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hRequest) {
+      WinHttpCloseHandle(hConnect);
+      if (owns_session) WinHttpCloseHandle(hSession);
+      continue;
+    }
+
+    WinHttpSetTimeouts(hRequest, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+    if (!hdrs.empty()) {
+      WinHttpAddRequestHeaders(hRequest, hdrs.c_str(), static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    }
+
+    BOOL sent = WinHttpSendRequest(
+        hRequest,
+        WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+        static_cast<DWORD>(body.size()),
+        static_cast<DWORD>(body.size()),
+        0);
+
+    bool got_response = sent && WinHttpReceiveResponse(hRequest, nullptr);
+    if (got_response) {
+      DWORD status = 0, statusSize = sizeof(status);
+      WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+      res.status = static_cast<int>(status);
+      res.headers = read_response_headers(hRequest);
+      DWORD url_len = 0;
+      WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, nullptr, &url_len);
+      if (GetLastError() == ERROR_INSUFFICIENT_BUFFER && url_len > 0) {
+        std::wstring wfinal(url_len / sizeof(wchar_t), L'\0');
+        if (WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, wfinal.data(), &url_len)) {
+          while (!wfinal.empty() && wfinal.back() == L'\0') wfinal.pop_back();
+          res.final_url = wide_to_utf8(wfinal);
+        }
+      }
+
+      DWORD avail = 0;
+      while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+        size_t cur = res.body.size();
+        res.body.resize(cur + avail);
+        DWORD readBytes = 0;
+        if (!WinHttpReadData(hRequest, res.body.data() + cur, avail, &readBytes) || readBytes == 0) {
+          res.body.resize(cur);
+          break;
+        }
+        res.body.resize(cur + readBytes);
       }
     }
 
-    DWORD avail = 0;
-    while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
-      size_t cur = res.body.size();
-      res.body.resize(cur + avail);
-      DWORD readBytes = 0;
-      if (!WinHttpReadData(hRequest, res.body.data() + cur, avail, &readBytes) || readBytes == 0) {
-        res.body.resize(cur);
-        break;
-      }
-      res.body.resize(cur + readBytes);
-    }
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    if (owns_session) WinHttpCloseHandle(hSession);
+    if (got_response) break;
   }
-
-  WinHttpCloseHandle(hRequest);
-  WinHttpCloseHandle(hConnect);
   return res;
 }
 
@@ -527,25 +549,12 @@ bool HttpClient::stream_url(
     const std::function<bool(const char* data, size_t len)>& on_chunk,
     const std::string& user_agent,
     const std::string& method) {
-  HINTERNET hSession = get_shared_session();
-  if (!hSession) return false;
   auto parsed = parse_url(url);
   if (!parsed.valid) return false;
-
-  HINTERNET hConnect = WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0);
-  if (!hConnect) return false;
 
   std::string upper_method = method.empty() ? "GET" : method;
   std::wstring wmethod = utf8_to_wide(upper_method);
   DWORD flags = parsed.https ? WINHTTP_FLAG_SECURE : 0;
-  HINTERNET hRequest = WinHttpOpenRequest(hConnect, wmethod.c_str(), parsed.path_and_query.c_str(), nullptr,
-                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-  if (!hRequest) {
-    WinHttpCloseHandle(hConnect);
-    return false;
-  }
-
-  WinHttpSetTimeouts(hRequest, 8000, 10000, 10000, 30000);
   // Request identity encoding for range audio proxy so Content-Length matches verbatim
   std::wstring hdrs = L"Accept: */*\r\nAccept-Encoding: identity\r\n";
   if (!user_agent.empty()) {
@@ -554,35 +563,60 @@ bool HttpClient::stream_url(
   if (!range_header.empty()) {
     hdrs += L"Range: " + utf8_to_wide(range_header) + L"\r\n";
   }
-  WinHttpAddRequestHeaders(hRequest, hdrs.c_str(), static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
 
   bool success = false;
-  if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-      WinHttpReceiveResponse(hRequest, nullptr)) {
-    DWORD status = 0, statusSize = sizeof(status);
-    WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
-    auto headers = read_response_headers(hRequest);
-    if (on_headers(static_cast<int>(status), headers)) {
-      success = true;
-      if (upper_method != "HEAD") {
-        std::vector<char> buf(65536);
-        DWORD avail = 0;
-        while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
-          DWORD toRead = (std::min<DWORD>)(avail, static_cast<DWORD>(buf.size()));
-          DWORD readBytes = 0;
-          if (!WinHttpReadData(hRequest, buf.data(), toRead, &readBytes) || readBytes == 0) break;
-          if (!on_chunk(buf.data(), readBytes)) {
-            success = false;
-            break;
+  for (int try_idx = 0; try_idx < 2; ++try_idx) {
+    bool owns_session = (try_idx > 0);
+    HINTERNET hSession = owns_session ? create_winhttp_session(true) : get_stream_session();
+    if (!hSession) continue;
+
+    HINTERNET hConnect = WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0);
+    if (!hConnect) {
+      if (owns_session) WinHttpCloseHandle(hSession);
+      continue;
+    }
+
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, wmethod.c_str(), parsed.path_and_query.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hRequest) {
+      WinHttpCloseHandle(hConnect);
+      if (owns_session) WinHttpCloseHandle(hSession);
+      continue;
+    }
+
+    WinHttpSetTimeouts(hRequest, 8000, 10000, 10000, 30000);
+    WinHttpAddRequestHeaders(hRequest, hdrs.c_str(), static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+
+    bool got_response = WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                        WinHttpReceiveResponse(hRequest, nullptr);
+    if (got_response) {
+      DWORD status = 0, statusSize = sizeof(status);
+      WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+      auto headers = read_response_headers(hRequest);
+      if (on_headers(static_cast<int>(status), headers)) {
+        success = true;
+        if (upper_method != "HEAD") {
+          std::vector<char> buf(65536);
+          DWORD avail = 0;
+          while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+            DWORD toRead = (std::min<DWORD>)(avail, static_cast<DWORD>(buf.size()));
+            DWORD readBytes = 0;
+            if (!WinHttpReadData(hRequest, buf.data(), toRead, &readBytes) || readBytes == 0) break;
+            if (!on_chunk(buf.data(), readBytes)) {
+              success = false;
+              break;
+            }
           }
         }
       }
     }
-  }
 
-  WinHttpCloseHandle(hRequest);
-  WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    if (owns_session) WinHttpCloseHandle(hSession);
+    if (got_response) break;
+  }
   return success;
 }
 
@@ -1092,6 +1126,57 @@ nlohmann::json HttpClient::youtube_search(const std::string& query, int max_resu
     }
   }
 
+  // 3. Live Piped mirror fallback when Innertube search fails completely (e.g., ISP blocks)
+  if (pool.empty()) {
+    static const char* piped_filters[] = {"music_songs", "videos"};
+    const std::map<std::string, std::string> piped_hdrs = {
+        {"Accept", "application/json"},
+        {"User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+    };
+    std::string enc_q = url_encode(trimmed_q);
+    for (const char* flt : piped_filters) {
+      std::string url = std::string("https://api.piped.private.coffee/search?q=") + enc_q + "&filter=" + flt;
+      auto pr = request("GET", url, "", piped_hdrs, 7000);
+      if (!pr.ok() || pr.body.empty()) continue;
+      try {
+        auto pj = nlohmann::json::parse(pr.body);
+        if (!pj.contains("items") || !pj["items"].is_array()) continue;
+        nlohmann::json piped_tracks = nlohmann::json::array();
+        for (const auto& item : pj["items"]) {
+          if (!item.is_object()) continue;
+          std::string type = jstr(item, "type", "stream");
+          if (!type.empty() && type != "stream") continue;
+          std::string iurl = jstr(item, "url", "");
+          auto vpos = iurl.find("v=");
+          if (vpos == std::string::npos || iurl.size() < vpos + 13) continue;
+          std::string vid = iurl.substr(vpos + 2, 11);
+          if (vid.size() != 11 || seen.count(vid)) continue;
+          std::string title = jstr(item, "title", "");
+          std::string artist = jstr(item, "uploaderName", "YouTube");
+          int dur_sec = static_cast<int>(std::lround(jnum(item, "duration", 0.0)));
+          if (title.empty()) continue;
+          if (dur_sec > 0 && !is_music_duration_valid(dur_sec, query)) continue;
+          if (contains_non_music_spam(title, artist, query)) continue;
+          seen.insert(vid);
+          piped_tracks.push_back({
+              {"id", "yt:" + vid},
+              {"title", title},
+              {"artist", artist},
+              {"album", ""},
+              {"artwork", jstr(item, "thumbnail", "")},
+              {"duration", dur_sec},
+              {"source", "youtube"}
+          });
+          if (static_cast<int>(piped_tracks.size()) >= max_results) break;
+        }
+        if (!piped_tracks.empty()) {
+          append_scored(piped_tracks, 1.0);
+          break;
+        }
+      } catch (...) {}
+    }
+  }
+
   std::stable_sort(pool.begin(), pool.end(), [](const RankedCandidate& a, const RankedCandidate& b) {
     if (a.relevant != b.relevant) return a.relevant > b.relevant;
     return a.final_score > b.final_score;
@@ -1133,15 +1218,14 @@ nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int 
     };
     if (!params.empty()) payload["params"] = params;
 
-    auto resp = request(
-        "POST",
-        "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+    auto resp = post_innertube(
+        "next",
         payload.dump(),
         {{"Content-Type", "application/json"},
          {"Accept", "application/json"},
          {"Origin", "https://music.youtube.com"},
          {"Referer", "https://music.youtube.com/"}},
-        9000);
+        9000, true);
     if (!resp.ok() || resp.body.empty()) return;
 
     try {
@@ -1254,8 +1338,8 @@ nlohmann::json HttpClient::youtube_related(const std::string& raw_video_id, int 
       {"context", {{"client", {{"clientName", "WEB"}, {"clientVersion", "2.20250317.00.00"}, {"hl", "ru"}, {"gl", "RU"}}}}},
       {"videoId", vid}
   };
-  auto resp = request("POST", "https://www.youtube.com/youtubei/v1/next?prettyPrint=false", payload.dump(),
-                      {{"Content-Type", "application/json"}, {"Accept", "application/json"}}, 9000);
+  auto resp = post_innertube("next", payload.dump(),
+                             {{"Content-Type", "application/json"}, {"Accept", "application/json"}}, 9000, false);
   if (!resp.ok() || resp.body.empty()) return out;
 
   try {
@@ -1414,6 +1498,235 @@ void HttpClient::invalidate_youtube_stream(const std::string& video_id_or_search
   g_stream_cache.erase(key);
 }
 
+void HttpClient::invalidate_visitor_data() {
+  std::lock_guard lk(g_visitor_mutex);
+  g_cached_visitor_data.clear();
+  g_visitor_data_ts_ms = 0;
+}
+
+bool HttpClient::stream_via_ytdlp(
+    const std::wstring& ytdlp_path,
+    const std::string& video_id,
+    const std::function<bool(const std::string& content_type)>& on_headers,
+    const std::function<bool(const char* data, size_t len)>& on_chunk) {
+  if (ytdlp_path.empty() || video_id.size() != 11) return false;
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE hRead = nullptr, hWrite = nullptr;
+  if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return false;
+  SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+  std::vector<std::wstring> args = {
+      L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist",
+      L"--no-check-certificates", L"--force-ipv4", L"--socket-timeout", L"10",
+      L"--no-part", L"--quiet", L"-f", L"bestaudio[ext=m4a]/bestaudio/best",
+      L"-o", L"-", L"--", L"https://www.youtube.com/watch?v=" + utf8_to_wide(video_id)
+  };
+  std::wstring cmd = quote_win32_arg(ytdlp_path);
+  for (const auto& a : args) cmd += L" " + quote_win32_arg(a);
+
+  HANDLE hNul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (hNul == INVALID_HANDLE_VALUE) hNul = nullptr;
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdOutput = hWrite;
+  si.hStdError = hNul ? hNul : hWrite;
+
+  PROCESS_INFORMATION pi{};
+  bool started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != FALSE;
+  CloseHandle(hWrite);
+  hWrite = nullptr;
+  if (hNul) { CloseHandle(hNul); hNul = nullptr; }
+
+  if (!started) {
+    CloseHandle(hRead);
+    return false;
+  }
+
+  auto detect_mime = [](const std::string& head) -> std::string {
+    if (head.size() >= 8 && head.compare(4, 4, "ftyp") == 0) return "audio/mp4";
+    if (head.size() >= 4 &&
+        static_cast<unsigned char>(head[0]) == 0x1A &&
+        static_cast<unsigned char>(head[1]) == 0x45 &&
+        static_cast<unsigned char>(head[2]) == 0xDF &&
+        static_cast<unsigned char>(head[3]) == 0xA3) {
+      return "audio/webm";
+    }
+    if (head.size() >= 4 && head.compare(0, 4, "OggS") == 0) return "audio/ogg";
+    return "audio/mp4";
+  };
+
+  bool headers_sent = false;
+  bool ok = false;
+  std::string initial_buf;
+  char buf[65536];
+  auto start_tp = std::chrono::steady_clock::now();
+
+  while (true) {
+    DWORD avail = 0;
+    if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+      DWORD to_read = (std::min<DWORD>)(avail, sizeof(buf));
+      DWORD got = 0;
+      if (!ReadFile(hRead, buf, to_read, &got, nullptr) || got == 0) break;
+      if (!headers_sent) {
+        initial_buf.append(buf, got);
+        if (initial_buf.size() >= 16) {
+          if (!on_headers(detect_mime(initial_buf))) {
+            TerminateProcess(pi.hProcess, 1);
+            break;
+          }
+          headers_sent = true;
+          ok = true;
+          if (!on_chunk(initial_buf.data(), initial_buf.size())) {
+            TerminateProcess(pi.hProcess, 1);
+            ok = false;
+            break;
+          }
+          initial_buf.clear();
+        }
+      } else {
+        if (!on_chunk(buf, got)) {
+          TerminateProcess(pi.hProcess, 1);
+          ok = false;
+          break;
+        }
+      }
+    } else {
+      DWORD wait = WaitForSingleObject(pi.hProcess, 40);
+      if (wait == WAIT_OBJECT_0) {
+        DWORD rem = 0;
+        while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &rem, nullptr) && rem > 0) {
+          DWORD got = 0;
+          if (!ReadFile(hRead, buf, (std::min<DWORD>)(rem, sizeof(buf)), &got, nullptr) || got == 0) break;
+          if (!headers_sent) {
+            initial_buf.append(buf, got);
+          } else if (!on_chunk(buf, got)) {
+            ok = false;
+            break;
+          }
+        }
+        if (!headers_sent && !initial_buf.empty()) {
+          if (on_headers(detect_mime(initial_buf))) {
+            headers_sent = true;
+            ok = on_chunk(initial_buf.data(), initial_buf.size());
+          }
+        }
+        break;
+      }
+      if (!headers_sent) {
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - start_tp)
+                           .count();
+        if (elapsed > 15000) {
+          TerminateProcess(pi.hProcess, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  CloseHandle(hRead);
+  return headers_sent && ok;
+}
+
+nlohmann::json HttpClient::youtube_captions(const std::string& raw_video_id) {
+  std::string vid = raw_video_id;
+  if (vid.rfind("yt:", 0) == 0) vid = vid.substr(3);
+  static const std::regex id_re(R"(^[A-Za-z0-9_-]{11}$)");
+  if (!std::regex_match(vid, id_re)) return {{"ok", false}};
+
+  const std::string vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    try {
+      std::string vd = get_visitor_data(attempt > 0);
+      nlohmann::json client_obj = {
+          {"clientName", "VISIONOS"},
+          {"clientVersion", "1.02"},
+          {"deviceMake", "Apple"},
+          {"deviceModel", "RealityDevice17,1"},
+          {"userAgent", vision_ua},
+          {"osName", "visionOS"},
+          {"osVersion", "26.5.23O471"},
+          {"hl", "ru"},
+          {"timeZone", "UTC"},
+          {"utcOffsetMinutes", 0}
+      };
+      if (!vd.empty()) client_obj["visitorData"] = vd;
+      nlohmann::json payload = {
+          {"context", {{"client", client_obj}}},
+          {"videoId", vid},
+          {"contentCheckOk", true},
+          {"racyCheckOk", true}
+      };
+      std::map<std::string, std::string> hdrs = {
+          {"Content-Type", "application/json"},
+          {"Accept", "application/json"},
+          {"User-Agent", vision_ua},
+          {"X-Youtube-Client-Name", "101"},
+          {"X-Youtube-Client-Version", "1.02"},
+          {"Origin", "https://www.youtube.com"}
+      };
+      if (!vd.empty()) hdrs["X-Goog-Visitor-Id"] = vd;
+      auto r = post_innertube("player", payload.dump(), hdrs, 7500, false);
+      if (!r.ok() || r.body.empty()) continue;
+      auto j = nlohmann::json::parse(r.body);
+      if (attempt == 0 && j.contains("playabilityStatus") &&
+          j["playabilityStatus"].value("status", "") == "LOGIN_REQUIRED") {
+        continue;
+      }
+      if (!j.contains("captions") || !j["captions"].contains("playerCaptionsTracklistRenderer")) {
+        return {{"ok", false}};
+      }
+      const auto& pctr = j["captions"]["playerCaptionsTracklistRenderer"];
+      if (!pctr.contains("captionTracks") || !pctr["captionTracks"].is_array() || pctr["captionTracks"].empty()) {
+        return {{"ok", false}};
+      }
+
+      int best_score = -1;
+      std::string best_url, best_lang, best_kind;
+      for (const auto& t : pctr["captionTracks"]) {
+        if (!t.is_object()) continue;
+        std::string base_url = jstr(t, "baseUrl", "");
+        if (base_url.empty()) continue;
+        std::string kind = jstr(t, "kind", "");
+        std::string lang = to_lower_ascii(jstr(t, "languageCode", ""));
+        bool is_manual = (kind != "asr");
+        int sc = 10;
+        if (is_manual && lang.rfind("ru", 0) == 0) sc = 60;
+        else if (is_manual && lang.rfind("en", 0) == 0) sc = 50;
+        else if (is_manual) sc = 40;
+        else if (lang.rfind("ru", 0) == 0) sc = 30;
+        else if (lang.rfind("en", 0) == 0) sc = 20;
+        if (sc > best_score) {
+          best_score = sc;
+          best_url = base_url;
+          best_lang = lang;
+          best_kind = kind;
+        }
+      }
+      if (best_url.empty()) return {{"ok", false}};
+      if (best_url.find("fmt=") == std::string::npos) {
+        best_url += (best_url.find('?') == std::string::npos ? "?fmt=json3" : "&fmt=json3");
+      }
+      auto tr = request("GET", best_url, "", {{"User-Agent", vision_ua}}, 8000);
+      if (!tr.ok() || tr.body.empty()) return {{"ok", false}};
+      return {
+          {"ok", true},
+          {"lang", best_lang},
+          {"kind", best_kind},
+          {"isAuto", best_kind == "asr"},
+          {"json3", tr.body}
+      };
+    } catch (...) {}
+  }
+  return {{"ok", false}};
+}
+
 std::vector<nlohmann::json> resolve_search_candidates_internal(
     const std::string& artist,
     const std::string& title,
@@ -1537,12 +1850,19 @@ ResolvedStream resolve_single_video_stream(const std::string& real_id, const std
     }
   }
 
-  // 2. Fast yt-dlp -g fallback (no 250KB metadata JSON dump)
+  // 2. Hardened yt-dlp fallback: force IPv4 + capture matching User-Agent + enforce Range: bytes=0-
   if (!ytdlp_path.empty()) {
     std::wstring target = L"https://www.youtube.com/watch?v=" + utf8_to_wide(real_id);
     static const std::vector<std::vector<std::wstring>> ytdlp_attempts = {
-        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates", L"--socket-timeout", L"8", L"-g", L"-f", L"bestaudio[ext=m4a]/bestaudio/best", L"--"},
-        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates", L"--socket-timeout", L"8", L"--extractor-args", L"youtube:player_client=tv,android", L"-g", L"-f", L"bestaudio/best", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates",
+         L"--force-ipv4", L"--socket-timeout", L"8",
+         L"-f", L"bestaudio[ext=m4a]/bestaudio/best",
+         L"--print", L"%(url)s", L"--print", L"%(http_headers.User-Agent)s", L"--"},
+        {L"--no-config", L"--no-exec", L"--no-warnings", L"--no-playlist", L"--no-check-certificates",
+         L"--force-ipv4", L"--socket-timeout", L"8",
+         L"--extractor-args", L"youtube:player_client=ios,web_safari,mweb",
+         L"-f", L"bestaudio/best",
+         L"--print", L"%(url)s", L"--print", L"%(http_headers.User-Agent)s", L"--"},
     };
     for (const auto& base_args : ytdlp_attempts) {
       auto args = base_args;
@@ -1550,12 +1870,21 @@ ResolvedStream resolve_single_video_stream(const std::string& real_id, const std
       std::string out = HttpClient::run_ytdlp(ytdlp_path, args, 15000);
       if (out.empty()) continue;
       std::istringstream iss(out);
-      std::string line;
+      std::string line, stream_url, ua;
       while (std::getline(iss, line)) {
         line = trim_copy(line);
-        if (line.rfind("https://", 0) == 0 || line.rfind("http://", 0) == 0) {
-          return {line, "", false, false};
+        if (line.empty()) continue;
+        if (stream_url.empty()) {
+          if (line.rfind("https://", 0) == 0 || line.rfind("http://", 0) == 0) {
+            stream_url = line;
+          }
+        } else if (ua.empty() && line != "NA" && line.rfind("http://", 0) != 0 && line.rfind("https://", 0) != 0) {
+          ua = line;
+          break;
         }
+      }
+      if (!stream_url.empty()) {
+        return {stream_url, ua, false, true};
       }
     }
   }
@@ -1587,7 +1916,7 @@ ResolvedStream resolve_single_video_stream(const std::string& real_id, const std
     if (r.ok() && !r.body.empty()) {
       auto j = nlohmann::json::parse(r.body);
       std::string url = pick_best_audio_format(j);
-      if (!url.empty()) return {url, ios_ua, false, false};
+      if (!url.empty()) return {url, ios_ua, false, true};
     }
   } catch (...) {}
 
@@ -1616,7 +1945,7 @@ ResolvedStream resolve_single_video_stream(const std::string& real_id, const std
     if (r.ok() && !r.body.empty()) {
       auto j = nlohmann::json::parse(r.body);
       std::string url = pick_best_audio_format(j);
-      if (!url.empty()) return {url, and_ua, false, false};
+      if (!url.empty()) return {url, and_ua, false, true};
     }
   } catch (...) {}
 
@@ -1700,8 +2029,8 @@ ResolvedStream HttpClient::resolve_youtube_stream(const std::string& video_id_or
 
 void HttpClient::report_fast_stream_failure() {
   int streak = g_vr_fail_streak.fetch_add(1) + 1;
-  if (streak >= 2) {
-    g_vr_cooldown_until_ms.store(steady_now_ms() + 10LL * 60LL * 1000LL);
+  if (streak >= 3) {
+    g_vr_cooldown_until_ms.store(steady_now_ms() + 30LL * 1000LL);
   }
 }
 

@@ -916,6 +916,18 @@ void handle_ipc_call(int id, const std::string& op, const nlohmann::json& args, 
       });
       return;
     }
+    if (op == "get-youtube-captions") {
+      std::string vid = mintpy::jstr(args, "videoId", "");
+      spawn_worker([id, vid]() {
+        try {
+          auto res = mintpy::HttpClient::youtube_captions(vid);
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", res}});
+        } catch (...) {
+          post_json_to_js({{"id", id}, {"ok", true}, {"result", {{"ok", false}}}});
+        }
+      });
+      return;
+    }
     if (op == "import-playlist-from-url") {
       std::string url = args.value("url", "");
       spawn_worker([id, url]() {

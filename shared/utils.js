@@ -14,7 +14,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
   'use strict';
 
-  const VERSION = '6.3.0';
+  const VERSION = '6.3.1';
 
   const ESC_MAP = {
     '&': '&amp;',
@@ -146,20 +146,84 @@
     if (!lrc || typeof lrc !== 'string') return [];
     const lines = lrc.split(/\r?\n/);
     const result = [];
-    const timeExp = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    // Matches [HH:MM:SS.ms] (4 parts) OR [MM:SS.ms] / [MM:SS:cs] / [75:12.50] (2-3 parts)
+    const timeExp = /\[(?:(\d{1,2}):(\d{2}):(\d{2})[.:](\d{1,3})|(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?)\]/g;
     for (const line of lines) {
       const matches = [...line.matchAll(timeExp)];
       if (!matches.length) continue;
       const text = line.replace(timeExp, '').trim();
       for (const m of matches) {
-        const min = parseInt(m[1], 10);
-        const sec = parseInt(m[2], 10) + (m[3] ? parseInt(m[3].padEnd(3, '0').slice(0, 3), 10) / 1000 : 0);
-        if (Number.isFinite(min) && Number.isFinite(sec)) {
-          result.push({ time: min * 60 + sec, text: text || '♪' });
+        let hrs = 0;
+        let min = 0;
+        let sec = 0;
+        if (m[1] !== undefined) {
+          hrs = parseInt(m[1], 10);
+          min = parseInt(m[2], 10);
+          sec = parseInt(m[3], 10) + parseInt(m[4].padEnd(3, '0').slice(0, 3), 10) / 1000;
+        } else {
+          min = parseInt(m[5], 10);
+          sec = parseInt(m[6], 10) + (m[7] ? parseInt(m[7].padEnd(3, '0').slice(0, 3), 10) / 1000 : 0);
+        }
+        if (Number.isFinite(hrs) && Number.isFinite(min) && Number.isFinite(sec)) {
+          result.push({ time: hrs * 3600 + min * 60 + sec, text: text || '♪' });
         }
       }
     }
     return result.sort((a, b) => a.time - b.time);
+  }
+
+  function parseYouTubeJson3Captions(jsonInput) {
+    if (!jsonInput) return [];
+    let data = jsonInput;
+    if (typeof jsonInput === 'string') {
+      try {
+        data = JSON.parse(jsonInput);
+      } catch {
+        return [];
+      }
+    }
+    const events = Array.isArray(data?.events) ? data.events : [];
+    if (!events.length) return [];
+
+    const rawChunks = [];
+    for (const ev of events) {
+      if (!ev || !Array.isArray(ev.segs) || !ev.segs.length) continue;
+      const startSec = Number(ev.tStartMs);
+      if (!Number.isFinite(startSec) || startSec < 0) continue;
+      let txt = '';
+      for (const seg of ev.segs) {
+        if (seg && typeof seg.utf8 === 'string') txt += seg.utf8;
+      }
+      txt = txt.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      if (!txt) continue;
+      rawChunks.push({ time: startSec / 1000, text: txt });
+    }
+    if (!rawChunks.length) return [];
+
+    // Group fragmented ASR/timedtext events into readable synced lines
+    const lines = [];
+    let curStart = rawChunks[0].time;
+    let curLast = rawChunks[0].time;
+    let curText = rawChunks[0].text;
+
+    for (let i = 1; i < rawChunks.length; i++) {
+      const ch = rawChunks[i];
+      const gap = ch.time - curLast;
+      const span = ch.time - curStart;
+      const endsSentence = /[.!?…»"]$/.test(curText);
+      const shouldFlush = gap > 1.35 || endsSentence || curText.length >= 54 || span >= 4.2;
+      if (shouldFlush) {
+        lines.push({ time: curStart, text: curText });
+        curStart = ch.time;
+        curText = ch.text;
+      } else {
+        curText = `${curText} ${ch.text}`.replace(/\s{2,}/g, ' ').trim();
+      }
+      curLast = ch.time;
+    }
+    if (curText) lines.push({ time: curStart, text: curText });
+
+    return lines.sort((a, b) => a.time - b.time);
   }
 
   function parseYouTubeMusicSearch(data, maxItems = 25, query = '') {
@@ -935,6 +999,7 @@
     isLikelyMusicTrack,
     sanitizeLyricsQuery,
     parseLrc,
+    parseYouTubeJson3Captions,
     parseYouTubeMusicSearch,
     parseYouTubeMusicRadio,
     parseInnertubeSearch,

@@ -361,13 +361,14 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
     const std::wstring ytdlp_exe = get_ytdlp_path();
 
     for (int attempt = 0; attempt < 2; ++attempt) {
-      if (attempt > 0) HttpClient::invalidate_youtube_stream(vid);
+      if (attempt > 0) {
+        HttpClient::invalidate_youtube_stream(vid);
+        HttpClient::invalidate_visitor_data();
+      }
       ResolvedStream rs = HttpClient::resolve_youtube_stream(vid, ytdlp_exe, attempt > 0);
       if (!rs.ok()) {
         if (attempt == 0) continue;
-        send_error(s, 502, "No stream URL resolved");
-        closesocket(s);
-        return;
+        break;
       }
 
       last_status = 0;
@@ -429,6 +430,27 @@ void AudioProxy::handle_client(uintptr_t client_sock) {
         HttpClient::report_fast_stream_failure();
       }
       if (last_status != 403 && last_status != 410 && last_status < 500 && last_status != 0) break;
+    }
+
+    // Final fallback: direct yt-dlp stdout pipe when WinHTTP gets 403/reset on googlevideo.com
+    if (!sent_headers && !is_search && !ytdlp_exe.empty() && method != "HEAD") {
+      HttpClient::stream_via_ytdlp(
+          ytdlp_exe,
+          vid,
+          [&](const std::string& content_type) -> bool {
+            std::ostringstream oss;
+            oss << "HTTP/1.1 200 OK\r\n"
+                << common_cors_headers()
+                << "Content-Type: " << (content_type.empty() ? "audio/mp4" : content_type) << "\r\n"
+                << "Connection: close\r\n\r\n";
+            auto h = oss.str();
+            sent_headers = send_all(s, h.data(), h.size());
+            return sent_headers;
+          },
+          [&](const char* data, size_t len) -> bool {
+            if (!sent_headers) return false;
+            return send_all(s, data, len);
+          });
     }
 
     if (!sent_headers) {

@@ -699,7 +699,53 @@
       streamUrlCache.delete(key.startsWith('yt:') ? key : `yt:${key}`);
     }
 
-    return { searchTracks, getRelatedTracks, resolveSearchTrack, findPlayableMirror, resolveRawUpstream, resolveStreamUrl, invalidateStream };
+    async function getYouTubeCaptions(rawVideoId) {
+      const vid = String(rawVideoId || '').replace(/^yt:/, '').trim();
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(vid)) return { ok: false };
+      const cfg = PLAYER_CLIENTS[0];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const vdStr = cfg.needsVisitorData ? await getVisitorData(attempt > 0) : '';
+          const clientObj = vdStr ? { ...cfg.client, hl: 'ru', visitorData: vdStr } : { ...cfg.client, hl: 'ru' };
+          const hdrs = vdStr ? { ...cfg.headers, 'X-Goog-Visitor-Id': vdStr } : cfg.headers;
+          const json = await postInnertube('player', {
+            context: { client: clientObj },
+            videoId: vid,
+            contentCheckOk: true,
+            racyCheckOk: true
+          }, hdrs, ['https://youtubei.googleapis.com', 'https://www.youtube.com']);
+          if (attempt === 0 && json?.playabilityStatus?.status === 'LOGIN_REQUIRED') continue;
+          const tracks = json?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+          if (!Array.isArray(tracks) || !tracks.length) return { ok: false };
+          const scoreTrack = (t) => {
+            if (!t || !t.baseUrl) return -1;
+            const isManual = t.kind !== 'asr';
+            const lang = String(t.languageCode || '').toLowerCase();
+            if (isManual && lang.startsWith('ru')) return 60;
+            if (isManual && lang.startsWith('en')) return 50;
+            if (isManual) return 40;
+            if (lang.startsWith('ru')) return 30;
+            if (lang.startsWith('en')) return 20;
+            return 10;
+          };
+          const best = tracks.slice().sort((a, b) => scoreTrack(b) - scoreTrack(a))[0];
+          if (!best || !best.baseUrl) return { ok: false };
+          const capUrl = best.baseUrl.includes('fmt=') ? best.baseUrl : `${best.baseUrl}&fmt=json3`;
+          const raw = await net.getUrl(capUrl);
+          if (!raw) return { ok: false };
+          return {
+            ok: true,
+            lang: String(best.languageCode || ''),
+            kind: String(best.kind || ''),
+            isAuto: best.kind === 'asr',
+            json3: raw
+          };
+        } catch {}
+      }
+      return { ok: false };
+    }
+
+    return { searchTracks, getRelatedTracks, resolveSearchTrack, findPlayableMirror, resolveRawUpstream, resolveStreamUrl, invalidateStream, getYouTubeCaptions };
   }
 
   window.MintPyMobileYouTube = { createYouTubeResolver };

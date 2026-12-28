@@ -174,6 +174,7 @@ const bridge = window.api || {
   pickWallpaperMedia: async () => null,
   setMiniMode: async () => false,
   getMiniMode: async () => false,
+  getYouTubeCaptions: async () => ({ ok: false }),
   setIslandConfig: async () => true,
   cycleIslandDock: async () => true,
   islandDragStart: () => {},
@@ -952,6 +953,7 @@ async function playTrack(track, index, newQueue = null, opts = {}) {
     if (audioCtx?.state === 'suspended') await audioCtx.resume();
     await audio.play();
     updateUI();
+    window.mintpyLyrics?.onTrackChange?.(track);
     preResolveUpcomingTracks();
     setTimeout(checkAndPreloadNextTrack, 1500);
   } catch (error) {
@@ -1311,6 +1313,18 @@ function bindUI() {
     }
   });
   initDragAndDrop();
+  window.mintpyPlayer = {
+    getCurrentTrack: () => currentTrack,
+    getCurrentTime: () => (audio && Number.isFinite(audio.currentTime)) ? audio.currentTime : 0,
+    getDuration: () => (audio && Number.isFinite(audio.duration) && audio.duration > 0)
+      ? audio.duration
+      : (Number(currentTrack?.duration) || 0),
+    seekToSeconds: (sec) => {
+      if (!audio || !Number.isFinite(sec) || sec < 0) return;
+      audio.currentTime = sec;
+      updateTimelineUI(true);
+    }
+  };
   const lBtn = $('#lyricsBtn');
   if (lBtn) lBtn.onclick = () => window.mintpyLyrics?.toggle();
   const stBtn = $('#sleepTimerBtn');

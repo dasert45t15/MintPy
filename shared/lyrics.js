@@ -6,11 +6,20 @@
 
   const U = window.MintPyUtils || {};
   const esc = U.esc || ((s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  const fmtTime = U.fmtTime || ((s) => {
+    const t = Math.max(0, Math.floor(Number(s) || 0));
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const sec = t % 60;
+    return h > 0 ? `${h}:${m < 10 ? '0' : ''}${m}:${sec < 10 ? '0' : ''}${sec}` : `${m}:${sec < 10 ? '0' : ''}${sec}`;
+  });
   const sanitizeQuery = U.sanitizeLyricsQuery || ((s) => String(s || '').trim());
   const parseLrc = U.parseLrc || (() => []);
+  const parseJson3Captions = U.parseYouTubeJson3Captions || (() => []);
 
   const lyricsCache = new Map();
   let currentParsed = [];
+  let cachedLineEls = [];
   let isLyricsOpen = false;
   let activeIndex = -1;
   let userScrolling = false;
@@ -29,6 +38,17 @@
       return Number(window.mintpyPlayer.getCurrentTime()) || 0;
     }
     return Number(window.audio && window.audio.currentTime) || 0;
+  }
+
+  function getPlaybackDuration(track) {
+    if (window.mintpyPlayer && typeof window.mintpyPlayer.getDuration === 'function') {
+      const d = Number(window.mintpyPlayer.getDuration()) || 0;
+      if (d > 0 && Number.isFinite(d)) return d;
+    }
+    if (window.audio && Number.isFinite(window.audio.duration) && window.audio.duration > 0) {
+      return window.audio.duration;
+    }
+    return Number(track && track.duration) || 0;
   }
 
   function seekPlayback(timeSec) {
@@ -54,42 +74,86 @@
 
   async function fetchLyrics(track) {
     if (!track || !track.title) return null;
+    const trackDur = getPlaybackDuration(track);
     const cacheKey = track.id || `${track.title}::${track.artist || ''}`;
     if (lyricsCache.has(cacheKey)) return lyricsCache.get(cacheKey);
 
     const cleanTitle = sanitizeQuery(track.title);
     const cleanArtist = sanitizeQuery(track.artist);
+    let plainFallback = null;
 
-    // 1. Exact match via LRCLIB
-    try {
-      const params = new URLSearchParams({
-        track_name: cleanTitle || track.title,
-        artist_name: cleanArtist || track.artist || ''
-      });
-      if (track.duration && Number.isFinite(track.duration) && track.duration > 0) {
-        params.set('duration', String(Math.round(track.duration)));
-      }
-      const data = await fetchJsonUrl(`https://lrclib.net/api/get?${params}`);
-      if (data && (data.syncedLyrics || data.plainLyrics)) {
-        if (lyricsCache.size > 80) lyricsCache.clear();
-        lyricsCache.set(cacheKey, data);
-        return data;
-      }
-    } catch {}
-
-    // 2. Search fallback via LRCLIB
-    try {
-      const query = `${cleanArtist} ${cleanTitle}`.trim() || track.title;
-      const items = await fetchJsonUrl(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
-      if (Array.isArray(items) && items.length) {
-        const match = items.find((i) => i && i.syncedLyrics) || items[0];
-        if (match) {
-          if (lyricsCache.size > 80) lyricsCache.clear();
-          lyricsCache.set(cacheKey, match);
-          return match;
+    // 1. LRCLIB synced lyrics for normal-length songs (<= 15 min) with strict duration check
+    if (trackDur <= 900) {
+      try {
+        const params = new URLSearchParams({
+          track_name: cleanTitle || track.title,
+          artist_name: cleanArtist || track.artist || ''
+        });
+        if (trackDur > 0) params.set('duration', String(Math.round(trackDur)));
+        const data = await fetchJsonUrl(`https://lrclib.net/api/get?${params}`);
+        if (data && data.syncedLyrics) {
+          const durOk = !trackDur || !data.duration || Math.abs(Number(data.duration) - trackDur) <= 15;
+          if (durOk) {
+            if (lyricsCache.size > 80) lyricsCache.clear();
+            lyricsCache.set(cacheKey, data);
+            return data;
+          }
         }
-      }
-    } catch {}
+        if (data && data.plainLyrics && !plainFallback) plainFallback = data;
+      } catch {}
+
+      try {
+        const query = `${cleanArtist} ${cleanTitle}`.trim() || track.title;
+        const items = await fetchJsonUrl(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+        if (Array.isArray(items) && items.length) {
+          const syncedItems = items.filter((i) => i && i.syncedLyrics);
+          let match = null;
+          if (syncedItems.length) {
+            if (trackDur > 0) {
+              const within = syncedItems
+                .filter((i) => i.duration && Math.abs(Number(i.duration) - trackDur) <= 25)
+                .sort((a, b) => Math.abs(Number(a.duration) - trackDur) - Math.abs(Number(b.duration) - trackDur));
+              match = within[0] || null;
+            } else {
+              match = syncedItems[0];
+            }
+          }
+          if (match) {
+            if (lyricsCache.size > 80) lyricsCache.clear();
+            lyricsCache.set(cacheKey, match);
+            return match;
+          }
+          if (!plainFallback) {
+            plainFallback = items.find((i) => i && i.plainLyrics) || null;
+          }
+        }
+      } catch {}
+    }
+
+    // 2. YouTube timedtext / ASR json3 captions (full sync for long tracks, mixes, live sets, stories)
+    if (String(track.id || '').startsWith('yt:') && window.api && typeof window.api.getYouTubeCaptions === 'function') {
+      try {
+        const cap = await window.api.getYouTubeCaptions(track.id);
+        if (cap && cap.ok && cap.json3) {
+          const lines = parseJson3Captions(cap.json3);
+          if (lines.length > 0) {
+            const payload = {
+              syncedLines: lines,
+              sourceTag: cap.isAuto ? 'YOUTUBE • AUTO SUBS' : 'YOUTUBE • SUBS'
+            };
+            if (lyricsCache.size > 80) lyricsCache.clear();
+            lyricsCache.set(cacheKey, payload);
+            return payload;
+          }
+        }
+      } catch {}
+    }
+
+    if (plainFallback) {
+      if (lyricsCache.size > 80) lyricsCache.clear();
+      lyricsCache.set(cacheKey, plainFallback);
+      return plainFallback;
+    }
 
     return null;
   }
@@ -169,6 +233,7 @@
       artistEl.textContent = 'Включите песню для показа текста';
       linesEl.innerHTML = '<div class="lyrics-empty">Выберите трек для воспроизведения</div>';
       currentParsed = [];
+      cachedLineEls = [];
       return;
     }
 
@@ -177,26 +242,34 @@
     backdropEl.style.backgroundImage = track.artwork ? `url("${track.artwork}")` : 'none';
     linesEl.innerHTML = '<div class="lyrics-loading">Поиск синхронизированного текста...</div>';
     activeIndex = -1;
+    cachedLineEls = [];
 
     const data = await fetchLyrics(track);
     const nowTrack = getActiveTrack();
     if (mySeq !== requestSeq || !isLyricsOpen || (nowTrack && nowTrack.id !== track.id)) return;
 
-    if (!data || (!data.syncedLyrics && !data.plainLyrics)) {
+    const hasSynced = Boolean(data && ((Array.isArray(data.syncedLines) && data.syncedLines.length) || data.syncedLyrics));
+    if (!data || (!hasSynced && !data.plainLyrics)) {
       tagEl.textContent = 'NOT FOUND';
-      linesEl.innerHTML = '<div class="lyrics-empty">Текст для этого трека не найден</div>';
+      linesEl.innerHTML = '<div class="lyrics-empty">Текст или субтитры для этого трека не найдены</div>';
       currentParsed = [];
+      cachedLineEls = [];
       return;
     }
 
-    if (data.syncedLyrics) {
-      tagEl.textContent = 'SYNCED • KARAOKE';
-      currentParsed = parseLrc(data.syncedLyrics);
+    if (hasSynced) {
+      tagEl.textContent = data.sourceTag || 'SYNCED • KARAOKE';
+      currentParsed = Array.isArray(data.syncedLines) && data.syncedLines.length
+        ? data.syncedLines
+        : parseLrc(data.syncedLyrics);
+      const trackDur = getPlaybackDuration(track);
+      const showTs = trackDur >= 420;
       linesEl.innerHTML = currentParsed.map((item, i) => `
         <div class="lyric-line" data-index="${i}" data-time="${item.time}" style="--ly-i:${Math.min(i, 16)}">
-          ${esc(item.text)}
+          ${showTs ? `<span class="lyric-ts" style="opacity:0.45;font-size:0.72em;margin-right:8px;font-variant-numeric:tabular-nums;">${fmtTime(item.time)}</span>` : ''}${esc(item.text)}
         </div>
       `).join('');
+      cachedLineEls = Array.from(linesEl.children);
 
       linesEl.onclick = (e) => {
         const line = e.target.closest('.lyric-line');
@@ -216,31 +289,69 @@
       linesEl.innerHTML = plainLines.map((line, i) => `
         <div class="lyric-line plain" style="--ly-i:${Math.min(i, 16)}">${esc(line || ' ')}</div>
       `).join('');
+      cachedLineEls = Array.from(linesEl.children);
     }
   }
 
-  function syncActiveLine(currentTime, instant = false) {
-    if (!isLyricsOpen || !currentParsed.length) return;
-    let newIndex = -1;
-    for (let i = currentParsed.length - 1; i >= 0; i--) {
-      if (currentTime >= currentParsed[i].time - 0.22) {
-        newIndex = i;
-        break;
+  function findActiveLineIndex(currentTime) {
+    const n = currentParsed.length;
+    if (!n) return -1;
+    let lo = 0;
+    let hi = n - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (currentTime >= currentParsed[mid].time - 0.22) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
-    if (newIndex === activeIndex && !instant) return;
+    return ans;
+  }
+
+  function syncActiveLine(currentTime, instant = false) {
+    if (!isLyricsOpen || !currentParsed.length || !cachedLineEls.length) return;
+    const prevIndex = activeIndex;
+    const newIndex = findActiveLineIndex(currentTime);
+    if (newIndex === prevIndex && !instant) return;
     activeIndex = newIndex;
 
-    const scrollArea = document.getElementById('lyricsScrollArea');
-    const lines = document.querySelectorAll('.lyrics-lines .lyric-line');
-    lines.forEach((line, i) => {
-      line.classList.toggle('active', i === activeIndex);
-      line.classList.toggle('passed', i < activeIndex);
-      line.classList.toggle('near', Math.abs(i - activeIndex) === 1);
-    });
+    const total = cachedLineEls.length;
+    if (instant || prevIndex < 0) {
+      for (let i = 0; i < total; i++) {
+        const el = cachedLineEls[i];
+        el.classList.toggle('active', i === newIndex);
+        el.classList.toggle('passed', newIndex >= 0 && i < newIndex);
+        el.classList.toggle('near', newIndex >= 0 && Math.abs(i - newIndex) === 1);
+      }
+    } else {
+      // Incremental O(1) window & passed-delta update for 2,000+ line long tracks
+      for (let i = Math.max(0, prevIndex - 1); i <= Math.min(total - 1, prevIndex + 1); i++) {
+        cachedLineEls[i].classList.remove('active', 'near');
+      }
+      if (newIndex > prevIndex) {
+        for (let i = Math.max(0, prevIndex); i < newIndex; i++) {
+          cachedLineEls[i].classList.add('passed');
+        }
+      } else {
+        const start = Math.max(0, newIndex);
+        for (let i = start; i <= Math.min(total - 1, prevIndex); i++) {
+          cachedLineEls[i].classList.remove('passed');
+        }
+      }
+      if (newIndex >= 0) {
+        cachedLineEls[newIndex].classList.add('active');
+        cachedLineEls[newIndex].classList.remove('passed');
+        if (newIndex - 1 >= 0) cachedLineEls[newIndex - 1].classList.add('near');
+        if (newIndex + 1 < total) cachedLineEls[newIndex + 1].classList.add('near');
+      }
+    }
 
+    const scrollArea = document.getElementById('lyricsScrollArea');
     if (activeIndex >= 0 && !userScrolling && scrollArea) {
-      const activeEl = lines[activeIndex];
+      const activeEl = cachedLineEls[activeIndex];
       if (activeEl) {
         const targetTop = activeEl.offsetTop - (scrollArea.clientHeight * 0.42) + (activeEl.clientHeight * 0.5);
         scrollArea.scrollTo({

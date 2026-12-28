@@ -3354,6 +3354,11 @@
     window.mintpyPlayer = {
       getCurrentTrack: () => currentTrack,
       getCurrentTime: () => usingNativeAudio ? nativeCurrentTime : (audio.currentTime || 0),
+      getDuration: () => usingNativeAudio
+        ? (nativeDuration || (currentTrack && Number(currentTrack.duration)) || 0)
+        : ((audio && Number.isFinite(audio.duration) && audio.duration > 0)
+          ? audio.duration
+          : (Number(currentTrack?.duration) || 0)),
       seekToSeconds: (sec) => {
         if (!Number.isFinite(sec) || sec < 0) return;
         cancelCrossfade();

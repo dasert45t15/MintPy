@@ -50,11 +50,22 @@ class HttpClient {
   // Genuine Music-only related tracks via YouTube Music RDAMVM/RDAT radio + fallback
   static nlohmann::json youtube_related(const std::string& video_id, int max_results = 25, const std::string& mode = "all");
 
-  // Thread-safe single-flight cached YouTube stream resolver (fast ANDROID_VR -> yt-dlp -g -> Innertube fallbacks)
+  // Thread-safe single-flight cached YouTube stream resolver (fast VISIONOS -> yt-dlp -> Innertube fallbacks)
   static ResolvedStream resolve_youtube_stream(const std::string& video_id_or_search, const std::wstring& ytdlp_path = L"", bool force_ytdlp = false);
   static void invalidate_youtube_stream(const std::string& video_id_or_search);
+  static void invalidate_visitor_data();
   static void report_fast_stream_failure();
   static void report_fast_stream_success();
+
+  // Direct yt-dlp stdout audio pipe fallback when WinHTTP gets 403/reset on googlevideo.com
+  static bool stream_via_ytdlp(
+      const std::wstring& ytdlp_path,
+      const std::string& video_id,
+      const std::function<bool(const std::string& content_type)>& on_headers,
+      const std::function<bool(const char* data, size_t len)>& on_chunk);
+
+  // YouTube timedtext json3 captions (supports long tracks, mixes, stories, ASR)
+  static nlohmann::json youtube_captions(const std::string& raw_video_id);
 
   // Smart resolver for placeholder tracks (yt:ytsearch:...) and broken-track mirror replacement
   static nlohmann::json resolve_search_track(

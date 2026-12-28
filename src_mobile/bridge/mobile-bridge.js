@@ -322,6 +322,7 @@
 
     searchTracks: (query) => yt.searchTracks(query),
     getRelatedTracks: (videoId, mode) => yt.getRelatedTracks(videoId, mode || 'all'),
+    getYouTubeCaptions: (videoId) => yt.getYouTubeCaptions(videoId),
 
     getTrackAudioUrl: async (track, opts) => {
       if (!track) return '';
